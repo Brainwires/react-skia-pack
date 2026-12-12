@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
 import { textWidth } from "../internal/text-width"
+import { drawText, drawRotatedText, truncateText } from "../primitives/text"
 import {
   createLinearScale,
   scaleValue,
@@ -57,7 +58,13 @@ export interface ScatterChartProps {
 
 const isFinitePoint = (p: ScatterChartDataPoint) => Number.isFinite(p.x) && Number.isFinite(p.y)
 
-const PADDING = { top: 20, right: 20, bottom: 45, left: 55 }
+const BASE_PADDING = { top: 20, right: 20, bottom: 26, left: 55 }
+/** Font size of the x / y tick labels. */
+const TICK_FONT_SIZE = 10
+/** Gap between the x axis line and the top of its tick labels. */
+const X_TICK_GAP = 4
+/** Extra room reserved for an axis title (`xAxisLabel` / `yAxisLabel`). */
+const AXIS_TITLE_SPACE = 16
 
 export function ScatterChart({
   series,
@@ -162,6 +169,13 @@ export function ScatterChart({
       canvas.clear(createColor(ck, theme.background))
 
       const legendHeight = showLegend ? 25 : 0
+      const hasXTitle = showXAxis && !!xAxisLabel
+      const hasYTitle = showYAxis && !!yAxisLabel
+      const PADDING = {
+        ...BASE_PADDING,
+        bottom: BASE_PADDING.bottom + (hasXTitle ? AXIS_TITLE_SPACE : 0),
+        left: BASE_PADDING.left + (hasYTitle ? AXIS_TITLE_SPACE : 0)
+      }
       const chartWidth = w - PADDING.left - PADDING.right
       const chartHeight = h - PADDING.top - PADDING.bottom - legendHeight
 
@@ -228,28 +242,21 @@ export function ScatterChart({
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
-        // X-axis labels
-        const font = new ck.Font(typeface, 10)
+        // X-axis labels: centred on their tick, just under the axis
+        const font = new ck.Font(typeface, TICK_FONT_SIZE)
+        const xLabelY = PADDING.top + chartHeight + X_TICK_GAP + TICK_FONT_SIZE
         const xTicks = calculateTicks(xDomain[0], xDomain[1], 5)
         xTicks.forEach((tick) => {
           const x = scaleValue(xScale, tick)
-          const label = formatXLabel(tick)
-          const blob = ck.TextBlob.MakeFromText(label, font)
-          if (blob) {
-            canvas.drawTextBlob(blob, x - 10, h - legendHeight - 8, textPaint)
-            blob.delete()
-          }
+          drawText(canvas, ck, formatXLabel(tick), x, xLabelY, font, textPaint, "center")
         })
 
-        // X-axis label
-        if (xAxisLabel) {
-          const labelFont = new ck.Font(typeface, 11)
-          const blob = ck.TextBlob.MakeFromText(xAxisLabel, labelFont)
-          if (blob) {
-            canvas.drawTextBlob(blob, PADDING.left + chartWidth / 2 - 20, h - legendHeight - 2, textPaint)
-            blob.delete()
-          }
-          labelFont.delete()
+        // X-axis title, below the tick labels
+        if (hasXTitle) {
+          const titleFont = new ck.Font(typeface, 11)
+          const title = truncateText(ck, xAxisLabel, titleFont, Math.max(0, chartWidth))
+          drawText(canvas, ck, title, PADDING.left + chartWidth / 2, h - legendHeight - 6, titleFont, textPaint, "center")
+          titleFont.delete()
         }
 
         font.delete()
@@ -264,30 +271,25 @@ export function ScatterChart({
         axisPath.delete()
 
         // Y-axis labels
-        const font = new ck.Font(typeface, 10)
+        const font = new ck.Font(typeface, TICK_FONT_SIZE)
+        const yLabelX = 5 + (hasYTitle ? AXIS_TITLE_SPACE : 0)
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
           const label = formatYLabel(tick)
           const blob = ck.TextBlob.MakeFromText(label, font)
           if (blob) {
-            canvas.drawTextBlob(blob, 5, y + 3, textPaint)
+            canvas.drawTextBlob(blob, yLabelX, y + 3, textPaint)
             blob.delete()
           }
         })
 
-        // Y-axis label (rotated)
-        if (yAxisLabel) {
-          canvas.save()
-          const labelFont = new ck.Font(typeface, 11)
-          canvas.rotate(-90, 12, PADDING.top + chartHeight / 2)
-          const blob = ck.TextBlob.MakeFromText(yAxisLabel, labelFont)
-          if (blob) {
-            canvas.drawTextBlob(blob, 12 - 20, PADDING.top + chartHeight / 2, textPaint)
-            blob.delete()
-          }
-          labelFont.delete()
-          canvas.restore()
+        // Y-axis title, rotated to read bottom-to-top, centred on the plot area
+        if (hasYTitle) {
+          const titleFont = new ck.Font(typeface, 11)
+          const title = truncateText(ck, yAxisLabel, titleFont, Math.max(0, chartHeight))
+          drawRotatedText(canvas, ck, title, 12, PADDING.top + chartHeight / 2, -90, titleFont, textPaint, "center")
+          titleFont.delete()
         }
 
         font.delete()

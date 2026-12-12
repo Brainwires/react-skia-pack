@@ -4,6 +4,7 @@ import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
 import { textWidth } from "../internal/text-width"
+import { layoutAxisLabels } from "../internal/axis-labels"
 import {
   createLinearScale,
   scaleValue,
@@ -54,7 +55,11 @@ export interface LineChartProps {
 
 const EMPTY_SERIES: LineChartSeries[] = []
 
-const BASE_PADDING = { top: 20, right: 20, bottom: 40, left: 50 }
+const BASE_PADDING = { top: 20, right: 20, bottom: 26, left: 50 }
+/** Font size of the x / y tick labels. */
+const TICK_FONT_SIZE = 10
+/** Gap between the x axis line and the top of its tick labels. */
+const X_TICK_GAP = 4
 /** Extra room reserved for an axis title (`xAxisLabel` / `yAxisLabel`). */
 const AXIS_TITLE_SPACE = 16
 
@@ -130,8 +135,9 @@ export function LineChart({
       }
       const chartWidth = w - PADDING.left - PADDING.right
       const chartHeight = h - PADDING.top - PADDING.bottom
-      // Baseline of the x tick labels (just above the x axis title, if any)
-      const xLabelY = h - 10 - (hasXTitle ? AXIS_TITLE_SPACE : 0)
+      // Baseline of the x tick labels: just under the x axis (the axis title,
+      // when set, has its own AXIS_TITLE_SPACE below them)
+      const xLabelY = PADDING.top + chartHeight + X_TICK_GAP + TICK_FONT_SIZE
       const yLabelX = 5 + (hasYTitle ? AXIS_TITLE_SPACE : 0)
 
       // Create scales
@@ -196,39 +202,22 @@ export function LineChart({
         axisPath.delete()
 
         // X axis labels
-        const font = new ck.Font(typeface, 10)
+        const font = new ck.Font(typeface, TICK_FONT_SIZE)
         if (xAxisLabels && xAxisLabels.length > 0) {
-          // Use custom labels - calculate how many we can fit
+          // Custom labels: every Nth one at full width so none overlap
+          // (ellipsized only when even the first and last cannot fit)
           const numLabels = xAxisLabels.length
-          const avgLabelWidth = 50 // Approximate width per label in pixels
-          const maxLabels = Math.max(2, Math.floor(chartWidth / avgLabelWidth))
-          const step = Math.ceil(numLabels / maxLabels)
-          // Each drawn label may use the horizontal space of the labels it
-          // stands for, minus a small gap; longer ones are ellipsized by
-          // their measured width.
-          const slotWidth = chartWidth / Math.max(1, numLabels - 1)
-          const maxLabelWidth = Math.max(0, Math.min(chartWidth, step * slotWidth) - 6)
-
-          xAxisLabels.forEach((label, i) => {
-            // Only draw every Nth label, always include first and last
-            if (i % step !== 0 && i !== numLabels - 1) return
-
-            const x = PADDING.left + (i / (numLabels - 1 || 1)) * chartWidth
-            const displayLabel = truncateText(ck, String(label ?? ""), font, maxLabelWidth)
-            // Centered under its position
-            drawText(canvas, ck, displayLabel, x, xLabelY, font, textPaint, "center")
-          })
+          const labels = xAxisLabels.map((label) => String(label ?? ""))
+          const positions = labels.map((_, i) => PADDING.left + (i / (numLabels - 1 || 1)) * chartWidth)
+          for (const { text, x } of layoutAxisLabels(ck, font, labels, positions, { minX: 0, maxX: w })) {
+            drawText(canvas, ck, text, x, xLabelY, font, textPaint, "center")
+          }
         } else {
-          // Use calculated ticks
+          // Use calculated ticks, centered under their position
           const xTicks = calculateTicks(xDomain[0], xDomain[1], 5)
           xTicks.forEach((tick) => {
             const x = scaleValue(xScale, tick)
-            const label = formatXLabel(tick)
-            const blob = ck.TextBlob.MakeFromText(label, font)
-            if (blob) {
-              canvas.drawTextBlob(blob, x - 10, xLabelY, textPaint)
-              blob.delete()
-            }
+            drawText(canvas, ck, formatXLabel(tick), x, xLabelY, font, textPaint, "center")
           })
         }
         if (hasXTitle) {
@@ -250,7 +239,7 @@ export function LineChart({
 
         // Y axis labels
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
-        const font = new ck.Font(typeface, 10)
+        const font = new ck.Font(typeface, TICK_FONT_SIZE)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
           const label = formatYLabel(tick)

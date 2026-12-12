@@ -61,13 +61,16 @@ function Dashboard() {
       <header className="dashboard-header">
         <h1>Analytics Dashboard</h1>
         <p>Real-time performance metrics</p>
+        <p className="test-link">
+          <a href="/stress/">Stress test page (28 canvases, WebGL budget test)</a>
+        </p>
       </header>
 
       {/* Controls */}
       <div className="controls-panel">
         <div className="control-group">
           <label>Auto Update</label>
-          <SkiaSwitch value={autoUpdate} onChange={setAutoUpdate} width={60} height={30} />
+          <SkiaSwitch checked={autoUpdate} onChange={setAutoUpdate} width={60} height={30} />
         </div>
         <div className="control-group">
           <label>Update Interval: {updateInterval}s</label>
@@ -88,11 +91,10 @@ function Dashboard() {
         <div className="chart-card large">
           <h2>Revenue Trend (24h)</h2>
           <LineChart
-            data={timeSeriesData}
+            series={[{ name: "Revenue", data: timeSeriesData }]}
             width={650}
             height={250}
             showGrid
-            strokeWidth={2}
             showPoints
           />
         </div>
@@ -108,11 +110,11 @@ function Dashboard() {
         <div className="chart-card">
           <h2>Sales Volume</h2>
           <AreaChart
-            data={timeSeriesData}
+            series={[{ name: "Sales", data: timeSeriesData }]}
             width={450}
             height={220}
             showGrid
-            fillOpacity={0.3}
+            gradient
           />
         </div>
         <div className="chart-card">

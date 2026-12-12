@@ -33,6 +33,15 @@ body {
   font-size: 1.1rem;
 }
 
+.dashboard-header .test-link {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.dashboard-header .test-link a {
+  color: inherit;
+}
+
 .controls-panel {
   background: rgba(255, 255, 255, 0.95);
   border-radius: 12px;

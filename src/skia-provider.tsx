@@ -41,7 +41,15 @@ const SkiaContext = createContext<SkiaContextValue | undefined>(undefined)
 // Global state to ensure we only load CanvasKit once
 let canvasKitInstance: CanvasKit | null = null
 let canvasKitPromise: Promise<CanvasKit> | null = null
-let typefaceInstance: Typeface | null = null
+let defaultTypeface: Typeface | null = null
+
+// Font bytes (per URL, fetched in parallel with CanvasKit) and the typefaces
+// made from them. Failed fetches/decodes are dropped so a later mount retries.
+const fontDataCache = new Map<string, Promise<ArrayBuffer>>()
+const typefaceCache = new Map<string, Typeface>()
+
+/** File name of the bundled default font, served next to canvaskit.js/.wasm. */
+const DEFAULT_FONT_FILE = "Inter-Regular.ttf"
 
 type CanvasKitInitFn = (config: { locateFile: (file: string) => string }) => Promise<CanvasKit>
 
@@ -65,16 +73,58 @@ function detectExistingCanvasKit(): CanvasKit | null {
   return null
 }
 
-async function loadFont(ck: CanvasKit): Promise<Typeface | null> {
-  // Use the built-in default typeface - custom font loading is unreliable
-  if (typeof ck.Typeface?.GetDefault === "function") {
-    const typeface = ck.Typeface.GetDefault()
-    if (typeface) {
-      return typeface
-    }
+/** CanvasKit's embedded monospace typeface (null on builds without one). */
+function getDefaultTypeface(ck: CanvasKit): Typeface | null {
+  if (!defaultTypeface && typeof ck.Typeface?.GetDefault === "function") {
+    defaultTypeface = ck.Typeface.GetDefault()
   }
+  return defaultTypeface
+}
 
-  return null
+/** Starts (or reuses) the download of a font file. */
+function fetchFontData(url: string): Promise<ArrayBuffer> {
+  let pending = fontDataCache.get(url)
+  if (!pending) {
+    pending = (async () => {
+      const res = await fetch(url)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      return res.arrayBuffer()
+    })()
+    fontDataCache.set(url, pending)
+    // Mark as handled: the error is reported once in loadTypeface().
+    pending.catch(() => {})
+  }
+  return pending
+}
+
+/**
+ * Resolves the typeface for `fontUrl`, falling back to CanvasKit's default
+ * typeface (with one console.warn) when the font cannot be fetched or decoded.
+ * Never rejects, so a font problem never blocks rendering.
+ */
+async function loadTypeface(
+  ck: CanvasKit,
+  fontUrl: string | null,
+  fontData: Promise<ArrayBuffer> | null
+): Promise<Typeface | null> {
+  if (fontUrl === null) return getDefaultTypeface(ck)
+  const cached = typefaceCache.get(fontUrl)
+  if (cached) return cached
+  fontData ??= fetchFontData(fontUrl)
+  try {
+    const data = await fontData
+    const typeface = ck.Typeface.MakeTypefaceFromData(data)
+    if (!typeface) throw new Error("CanvasKit could not decode the font data")
+    typefaceCache.set(fontUrl, typeface)
+    return typeface
+  } catch (err) {
+    if (fontDataCache.get(fontUrl) === fontData) fontDataCache.delete(fontUrl)
+    console.warn(
+      `[Skia] Failed to load font from ${fontUrl}; falling back to CanvasKit's default (monospace) typeface:`,
+      err
+    )
+    return getDefaultTypeface(ck)
+  }
 }
 
 function normalizeWasmPath(wasmPath: string): string {
@@ -188,6 +238,23 @@ export interface SkiaProviderProps {
    * @default 8
    */
   maxWebGLContexts?: number
+  /**
+   * URL of the TTF/OTF/WOFF font used for all canvas text. It is fetched in
+   * parallel with CanvasKit; the provider stays loading until both are done.
+   *
+   * Defaults to the Inter Regular font (SIL OFL 1.1) bundled with this
+   * package and copied next to `canvaskit.js` / `canvaskit.wasm` by
+   * `react-skia-pack copy-wasm`, i.e. `${wasmPath}Inter-Regular.ttf`.
+   * Pass `null` to skip the download and use CanvasKit's built-in monospace
+   * typeface. If the font cannot be fetched or decoded, the provider warns
+   * once and falls back to that built-in typeface (rendering is not blocked).
+   *
+   * When `wasmPath` points at a CDN copy of canvaskit-wasm itself (e.g.
+   * unpkg), the font is not there: pass `fontUrl` explicitly, or the
+   * monospace fallback is used.
+   * @default `${wasmPath}Inter-Regular.ttf`
+   */
+  fontUrl?: string | null
 }
 
 export function SkiaProvider({
@@ -195,7 +262,8 @@ export function SkiaProvider({
   fallback,
   wasmPath = DEFAULT_CANVASKIT_PATH,
   renderer = "auto",
-  maxWebGLContexts = DEFAULT_MAX_WEBGL_CONTEXTS
+  maxWebGLContexts = DEFAULT_MAX_WEBGL_CONTEXTS,
+  fontUrl
 }: SkiaProviderProps) {
   const [canvasKit, setCanvasKit] = useState<CanvasKit | null>(null)
   const [typeface, setTypeface] = useState<Typeface | null>(null)
@@ -203,21 +271,22 @@ export function SkiaProvider({
   const [error, setError] = useState<Error | null>(null)
 
   const normalizedWasmPath = normalizeWasmPath(wasmPath)
+  const resolvedFontUrl = fontUrl === undefined ? `${normalizedWasmPath}${DEFAULT_FONT_FILE}` : fontUrl
 
   useEffect(() => {
     let mounted = true
 
+    // Start the font download before awaiting CanvasKit so both load in parallel.
+    const fontData =
+      resolvedFontUrl === null || typefaceCache.has(resolvedFontUrl) ? null : fetchFontData(resolvedFontUrl)
+
     loadCanvasKit(normalizedWasmPath)
       .then(async (ck) => {
         if (!mounted) return
-        setCanvasKit(ck)
-
-        // Load font if not already loaded
-        if (!typefaceInstance) {
-          typefaceInstance = await loadFont(ck)
-        }
+        const loadedTypeface = await loadTypeface(ck, resolvedFontUrl, fontData)
         if (!mounted) return
-        setTypeface(typefaceInstance)
+        setCanvasKit(ck)
+        setTypeface(loadedTypeface)
         setError(null)
         setIsLoading(false)
       })
@@ -232,7 +301,7 @@ export function SkiaProvider({
     return () => {
       mounted = false
     }
-  }, [normalizedWasmPath])
+  }, [normalizedWasmPath, resolvedFontUrl])
 
   const value = useMemo<SkiaContextValue>(
     () => ({ canvasKit, typeface, isLoading, error, renderer, maxWebGLContexts }),

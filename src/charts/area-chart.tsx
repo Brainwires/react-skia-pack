@@ -4,6 +4,8 @@ import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
 import { textWidth } from "../internal/text-width"
+import { layoutAxisLabels } from "../internal/axis-labels"
+import { drawText } from "../primitives/text"
 import {
   createLinearScale,
   scaleValue,
@@ -48,7 +50,13 @@ export interface AreaChartProps {
   "aria-label"?: string
 }
 
-const PADDING = { top: 20, right: 20, bottom: 40, left: 50 }
+const PADDING = { top: 20, right: 20, bottom: 26, left: 50 }
+/** Font size of the x / y tick labels. */
+const TICK_FONT_SIZE = 10
+/** Gap between the x axis line and the top of its tick labels. */
+const X_TICK_GAP = 4
+/** Height of the legend row below the x tick labels. */
+const LEGEND_HEIGHT = 20
 
 export function AreaChart({
   series,
@@ -142,7 +150,7 @@ export function AreaChart({
 
       const chartWidth = w - PADDING.left - PADDING.right
       const chartHeight = h - PADDING.top - PADDING.bottom
-      const legendHeight = showLegend ? 20 : 0
+      const legendHeight = showLegend ? LEGEND_HEIGHT : 0
 
       const hasData = processedSeries.some((s) => s.data.length > 0)
 
@@ -200,7 +208,7 @@ export function AreaChart({
       axisPath.delete()
 
       // Draw axis labels
-      const font = new ck.Font(typeface, 10)
+      const font = new ck.Font(typeface, TICK_FONT_SIZE)
 
       // Y-axis labels
       const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
@@ -220,21 +228,14 @@ export function AreaChart({
         typeof dataPoint.x === "number" && Number.isFinite(dataPoint.x)
           ? scaleValue(xScale, dataPoint.x)
           : PADDING.left + (count > 1 ? i / (count - 1) : 0.5) * chartWidth
-      const labelStep = Math.max(1, Math.floor(numPoints / 6))
-      for (let i = 0; i < numPoints; i += labelStep) {
-        const dataPoint = processedSeries[0].data[i]
-        const x = pointX(dataPoint, i, numPoints)
-
-        const label = xAxisLabels?.[i] || formatXLabel(dataPoint.x)
-        const blob = ck.TextBlob.MakeFromText(label, font)
-        if (blob) {
-          canvas.drawTextBlob(
-            blob,
-            x - 15,
-            PADDING.top + chartHeight - legendHeight + 15,
-            textPaint
-          )
-          blob.delete()
+      // Every Nth label at full width, centred on its point, just under the axis
+      if (numPoints > 0) {
+        const xLabelY = PADDING.top + chartHeight - legendHeight + X_TICK_GAP + TICK_FONT_SIZE
+        const firstSeries = processedSeries[0].data
+        const labels = firstSeries.map((d, i) => xAxisLabels?.[i] || formatXLabel(d.x))
+        const positions = firstSeries.map((d, i) => pointX(d, i, numPoints))
+        for (const { text, x } of layoutAxisLabels(ck, font, labels, positions, { minX: 0, maxX: w })) {
+          drawText(canvas, ck, text, x, xLabelY, font, textPaint, "center")
         }
       }
 
@@ -374,7 +375,7 @@ export function AreaChart({
 
       // Draw legend
       if (showLegend) {
-        const legendY = h - 15
+        const legendY = h - LEGEND_HEIGHT / 2
         let legendX = PADDING.left
 
         processedSeries.forEach((s) => {

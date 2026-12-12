@@ -10,7 +10,8 @@ import {
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { clamp } from "../utils/geometry"
 import { drawRoundedRect } from "../primitives/shapes"
-import { drawText, createFont } from "../primitives/text"
+import { drawText, createFont, getFontMetrics } from "../primitives/text"
+import { textWidth } from "../internal/text-width"
 import { useAnimation, easing } from "../utils/animation"
 import { keyToDirection, directionToValue } from "../utils/interaction"
 import {
@@ -51,6 +52,9 @@ export interface SkiaSliderProps {
   /** Id of the element that labels the slider. */
   "aria-labelledby"?: string
 }
+
+/** Gap between the thumb (or its focus ring) and the value label above it. */
+const VALUE_LABEL_GAP = 4
 
 export function SkiaSlider({
   value,
@@ -225,7 +229,16 @@ export function SkiaSlider({
       canvas.clear(createColor(ck, [0, 0, 0, 0]))
 
       const thumbPos = getThumbPosition(animatedValue)
-      const centerY = h / 2
+      // Horizontal value label sits above the thumb: move the track down far
+      // enough that the label clears the largest (pressed + focus ring) thumb.
+      const valueFont = showValue ? createFont(ck, typeface, 12) : null
+      const valueMetrics = valueFont ? getFontMetrics(valueFont) : null
+      const maxThumbExtent = thumbRadius * 1.2 + 3
+      let centerY = h / 2
+      if (isHorizontal && valueMetrics) {
+        const needed = maxThumbExtent + VALUE_LABEL_GAP + valueMetrics.ascent + valueMetrics.descent
+        centerY = Math.max(h / 2, Math.min(needed, h - maxThumbExtent))
+      }
       const centerX = w / 2
 
       // Create paints
@@ -296,16 +309,20 @@ export function SkiaSlider({
         }
 
         // Draw value label
-        if (showValue) {
-          const font = createFont(ck, typeface, 12)
+        if (valueFont && valueMetrics) {
           const textPaint = new ck.Paint()
           textPaint.setColor(createColor(ck, theme.text))
           textPaint.setAntiAlias(true)
 
           const displayValue = hoverValue !== null && state.isHovering ? hoverValue : value
-          drawText(canvas, ck, format(displayValue), thumbPos, Math.max(12, centerY - actualRadius - 4), font, textPaint, "center")
+          const text = format(displayValue)
+          // Clear of the thumb (and its focus ring), kept inside the canvas
+          const thumbTop = centerY - (focused && !disabled ? actualRadius + 3 : actualRadius)
+          const baseline = Math.max(valueMetrics.ascent, thumbTop - VALUE_LABEL_GAP - valueMetrics.descent)
+          const halfWidth = textWidth(ck, text, valueFont, 7) / 2
+          const labelX = Math.max(halfWidth, Math.min(w - halfWidth, thumbPos))
+          drawText(canvas, ck, text, labelX, baseline, valueFont, textPaint, "center")
 
-          font.delete()
           textPaint.delete()
         }
       } else {
@@ -342,8 +359,8 @@ export function SkiaSlider({
         }
 
         // Draw value label
-        if (showValue) {
-          const font = createFont(ck, typeface, 12)
+        if (valueFont) {
+          const font = valueFont
           const textPaint = new ck.Paint()
           textPaint.setColor(createColor(ck, theme.text))
           textPaint.setAntiAlias(true)
@@ -351,12 +368,12 @@ export function SkiaSlider({
           const displayValue = hoverValue !== null && state.isHovering ? hoverValue : value
           drawText(canvas, ck, format(displayValue), centerX + 24, thumbPos + 4, font, textPaint, "left")
 
-          font.delete()
           textPaint.delete()
         }
       }
 
       // Cleanup
+      valueFont?.delete()
       trackPaint.delete()
       fillPaint.delete()
       thumbPaint.delete()

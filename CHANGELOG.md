@@ -30,6 +30,9 @@ to `PathBuilder`.
 - **`SkiaInteractiveCanvas` `ref.redraw()` is coalesced** to the next animation frame instead of
   drawing synchronously.
 - **Node.js >= 20** is required to install and build (was >= 18).
+- **Default font is now Inter.** Canvas text used CanvasKit's embedded monospace font; it is now
+  drawn with the bundled Inter Regular (SIL OFL 1.1), served from `${wasmPath}Inter-Regular.ttf`
+  and copied there by `react-skia-pack copy-wasm`. Text metrics change, so layouts may shift.
 
 ### Packaging
 
@@ -41,7 +44,16 @@ to `PathBuilder`.
   it out of the directive prologue), so the components work from Next.js App Router server
   components.
 - The published file list is declared through `files` (the `.npmignore` is gone); the package ships
-  `dist`, the CanvasKit runtime, the `copy-wasm` CLI and the docs only.
+  `dist`, the CanvasKit runtime, the default font, the `copy-wasm` CLI and the docs only.
+
+### Fonts
+
+- Bundled [Inter](https://rsms.me/inter/) 4.1 Regular (`public/wasm/canvaskit/Inter-Regular.ttf`,
+  with `Inter-LICENSE.txt`) as the default typeface for all canvas text; `copy-wasm` copies both.
+- New `fontUrl` prop on `SkiaProvider` (default `${wasmPath}Inter-Regular.ttf`, `null` for
+  CanvasKit's built-in monospace font). The font is fetched in parallel with CanvasKit, cached per
+  URL, and a failed download or undecodable file falls back to the built-in font with one warning
+  instead of blocking rendering.
 
 ### Rendering core
 
@@ -82,6 +94,15 @@ to `PathBuilder`.
   sparkline bars grow from a zero baseline (negative values hang below it).
 - `LineChart`: `xAxisLabel` / `yAxisLabel` are now drawn as axis titles, and custom `xAxisLabels`
   are ellipsized by measured width instead of being cut to 5 characters.
+- `GaugeChart`: the needle is now visible (it was never drawn), and the arc, ticks and labels are
+  sized to fit inside the canvas.
+- Layout fixes: bar chart axes and category / value labels (upright short labels just under the
+  axis, horizontal value ticks spread along the axis); pie legend wraps into rows below the pie;
+  pie / donut in-slice percentages are centred and hidden when the slice is too small (the legend
+  keeps the value); line, area and scatter x labels sit just under the axis, centred on their
+  tick; line, area and candlestick category / date labels are thinned to every Nth label at full
+  width (ellipsized only as a last resort); scatter axis titles no longer collide with tick labels; slider and range
+  slider value labels no longer overlap their thumbs.
 - Slider, range slider and knob snap to the step grid counted from `min` (min = 1, step = 2 gives
   1, 3, 5, ...) without floating-point error; `roundToStep` gained an optional `min` argument.
 - Knob pointer mapping matches where the indicator is drawn for any start / end angle.

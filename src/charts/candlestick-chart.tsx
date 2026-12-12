@@ -10,7 +10,8 @@ import {
   type ColorTuple
 } from "../utils/colors"
 import { drawLine } from "../primitives/shapes"
-import { drawText, createFont, truncateText } from "../primitives/text"
+import { drawText, createFont } from "../primitives/text"
+import { layoutAxisLabels } from "../internal/axis-labels"
 import { createLinearScale, scaleValue } from "../utils/scales"
 
 export interface CandlestickData {
@@ -236,19 +237,13 @@ export function CandlestickChart({
           drawText(canvas, ck, price.toFixed(2), w - right + 5, y + 4, labelFont, labelPaint, "left")
         }
 
-        // Draw date labels at bottom
-        const dateInterval = Math.max(1, Math.floor(data.length / 6))
-        // Each label may use the horizontal space of the candles it stands for,
-        // minus a small gap; longer (e.g. localized) dates are ellipsized by measured width.
-        const maxLabelWidth = Math.max(0, dateInterval * candleSpacing - 6)
-        data.forEach((d, i) => {
-          if (i % dateInterval === 0 || i === data.length - 1) {
-            const x = xScale(i)
-            const label = typeof d.date === "string" ? d.date : new Date(d.date).toLocaleDateString()
-            const shortLabel = truncateText(ck, label, labelFont, maxLabelWidth)
-            drawText(canvas, ck, shortLabel, x, h - bottom + 15, labelFont, labelPaint, "center")
-          }
-        })
+        // Draw date labels at bottom: every Nth date at full width so none
+        // overlap (ellipsized only when even the first and last cannot fit)
+        const labels = data.map((d) => (typeof d.date === "string" ? d.date : new Date(d.date).toLocaleDateString()))
+        const positions = data.map((_, i) => xScale(i))
+        for (const { text, x } of layoutAxisLabels(ck, labelFont, labels, positions, { minX: 0, maxX: w })) {
+          drawText(canvas, ck, text, x, h - bottom + 15, labelFont, labelPaint, "center")
+        }
 
         labelFont.delete()
         labelPaint.delete()

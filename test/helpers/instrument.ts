@@ -111,7 +111,12 @@ function checkArgs(tracker: Tracker, method: string, args: unknown[]) {
 export interface CanvasCall {
   method: string
   args: unknown[]
+  /** Tight bounds [l, t, r, b] of the first Path argument, read at call time (Paths are usually deleted right after). */
+  pathBounds?: number[]
 }
+
+const isPathLike = (arg: any) =>
+  !!arg && typeof arg === "object" && typeof arg.getBounds === "function" && typeof arg.isEmpty === "function"
 
 /** Canvas proxy: validates every numeric argument and records every call. */
 export function instrumentCanvas(canvas: Canvas, tracker: Tracker, calls: CanvasCall[] = []): Canvas {
@@ -121,7 +126,12 @@ export function instrumentCanvas(canvas: Canvas, tracker: Tracker, calls: Canvas
       if (typeof v !== "function") return v
       return (...args: unknown[]) => {
         checkArgs(tracker, `canvas.${String(prop)}`, args)
-        calls.push({ method: String(prop), args })
+        const path = args.find(isPathLike) as any
+        calls.push({
+          method: String(prop),
+          args,
+          ...(path ? { pathBounds: Array.from((path.computeTightBounds?.() ?? path.getBounds()) as Float32Array) } : {})
+        })
         return v.apply(target, args)
       }
     }

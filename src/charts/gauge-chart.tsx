@@ -11,6 +11,7 @@ import {
 } from "../utils/colors"
 import { drawArcRing, drawLine } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
+import { textWidth } from "../internal/text-width"
 import { useAnimation, easing } from "../utils/animation"
 import { degreesToRadians } from "../utils/math"
 import { polarToCartesian, lerp } from "../utils/geometry"
@@ -55,6 +56,125 @@ const DEFAULT_GAUGE_COLORS: ColorTuple[] = [
 ]
 
 const defaultFormatValue = (v: number) => v.toFixed(0)
+
+/** Arc thickness as a fraction of the outer radius. */
+const ARC_WIDTH_RATIO = 0.15
+/** Ticks run from outerRadius + TICK_OFFSET outwards, major ones MAJOR_TICK_LENGTH long. */
+const TICK_OFFSET = 2
+const MAJOR_TICK_LENGTH = 8
+/** Min / max labels are centred this far outside the arc. */
+const MIN_MAX_LABEL_OFFSET = 18
+const VALUE_FONT_SIZE = 24
+const LABEL_FONT_SIZE = 12
+/** Baseline of the value text below the centre, as a fraction of the outer radius. */
+const VALUE_BASELINE_RATIO = 0.34
+/** Baseline of `label`, below the value baseline. */
+const LABEL_BELOW_VALUE = 18
+/** Space kept free along the canvas edges. */
+const GAUGE_MARGIN = 4
+
+interface GaugeFitOptions {
+  ticks: boolean
+  /** Half widths of the min / max labels, or null when they are hidden. */
+  minMaxLabelHalfWidths: [number, number] | null
+  valueHalfWidth: number | null
+  labelHalfWidth: number | null
+}
+
+/**
+ * Largest outer radius, and the centre that goes with it, for which
+ * everything the gauge draws stays inside w x h. Every drawn element is
+ * described by its extent relative to the centre as `a * radius + b` per
+ * edge, so the bounds are piecewise linear in the radius and a bisection
+ * finds the largest radius that fits.
+ */
+function fitGauge(
+  w: number,
+  h: number,
+  startAngle: number,
+  endAngle: number,
+  { ticks, minMaxLabelHalfWidths, valueHalfWidth, labelHalfWidth }: GaugeFitOptions
+): { cx: number; cy: number; outerRadius: number } {
+  // [a, b] pairs: x = a * R + b (relative to cx), likewise for y
+  const xs: Array<[number, number]> = [[0, -6], [0, 6]] // centre dot
+  const ys: Array<[number, number]> = [[0, -6], [0, 6]]
+
+  // Arc extremes: both ends plus every axis direction inside the sweep
+  const lo = Math.min(startAngle, endAngle)
+  const hi = Math.max(startAngle, endAngle)
+  const angles = [lo, hi]
+  if (Number.isFinite(lo) && Number.isFinite(hi)) {
+    for (let a = Math.ceil(lo / 90) * 90; a <= hi && angles.length < 8; a += 90) angles.push(a)
+  }
+  const outerExtra = ticks ? TICK_OFFSET + MAJOR_TICK_LENGTH + 1 : 1
+  for (const deg of angles) {
+    const c = Math.cos(degreesToRadians(deg))
+    const s = Math.sin(degreesToRadians(deg))
+    if (!Number.isFinite(c) || !Number.isFinite(s)) continue
+    xs.push([c, outerExtra * c])
+    ys.push([s, outerExtra * s])
+  }
+
+  if (minMaxLabelHalfWidths) {
+    ;[startAngle, endAngle].forEach((deg, i) => {
+      const c = Math.cos(degreesToRadians(deg))
+      const s = Math.sin(degreesToRadians(deg))
+      if (!Number.isFinite(c) || !Number.isFinite(s)) return
+      const half = minMaxLabelHalfWidths[i]
+      xs.push([c, MIN_MAX_LABEL_OFFSET * c - half], [c, MIN_MAX_LABEL_OFFSET * c + half])
+      // drawn with baseline at y + 4: ~8px above, ~3px below the baseline
+      ys.push([s, MIN_MAX_LABEL_OFFSET * s - 4], [s, MIN_MAX_LABEL_OFFSET * s + 7])
+    })
+  }
+
+  if (valueHalfWidth !== null) {
+    xs.push([0, -valueHalfWidth], [0, valueHalfWidth])
+    ys.push([VALUE_BASELINE_RATIO, -VALUE_FONT_SIZE * 0.75], [VALUE_BASELINE_RATIO, VALUE_FONT_SIZE * 0.25])
+  }
+  if (labelHalfWidth !== null) {
+    xs.push([0, -labelHalfWidth], [0, labelHalfWidth])
+    ys.push([VALUE_BASELINE_RATIO, LABEL_BELOW_VALUE + LABEL_FONT_SIZE * 0.3])
+  }
+
+  const extent = (pairs: Array<[number, number]>, r: number) => {
+    let min = Infinity
+    let max = -Infinity
+    for (const [a, b] of pairs) {
+      const v = a * r + b
+      if (v < min) min = v
+      if (v > max) max = v
+    }
+    return { min, max }
+  }
+  const availW = Math.max(0, w - 2 * GAUGE_MARGIN)
+  const availH = Math.max(0, h - 2 * GAUGE_MARGIN)
+  const fits = (r: number) => {
+    const x = extent(xs, r)
+    const y = extent(ys, r)
+    return x.max - x.min <= availW && y.max - y.min <= availH
+  }
+
+  let rLo = 0
+  let rHi = Math.max(0, Math.max(w, h))
+  if (!Number.isFinite(rHi)) rHi = 0
+  if (fits(rHi)) rLo = rHi
+  for (let i = 0; i < 40 && rHi - rLo > 0.01; i++) {
+    const mid = (rLo + rHi) / 2
+    if (fits(mid)) rLo = mid
+    else rHi = mid
+  }
+  const outerRadius = rLo
+  // Centre the drawn content in the canvas
+  const x = extent(xs, outerRadius)
+  const y = extent(ys, outerRadius)
+  const cx = w / 2 - (x.min + x.max) / 2
+  const cy = h / 2 - (y.min + y.max) / 2
+  return {
+    cx: Number.isFinite(cx) ? cx : 0,
+    cy: Number.isFinite(cy) ? cy : 0,
+    outerRadius
+  }
+}
 
 export function GaugeChart({
   value,
@@ -154,11 +274,21 @@ export function GaugeChart({
       // Clear background
       canvas.clear(createColor(ck, theme.background))
 
-      // Calculate dimensions
-      const cx = w / 2
-      const cy = h * 0.65
-      const outerRadius = Math.min(w / 2, h * 0.6) - 10
-      const arcWidth = outerRadius * 0.15
+      // Calculate dimensions: the largest radius (and matching centre) for
+      // which the arc, ticks, min/max labels, value and label all fit.
+      const minMaxFont = showLabels ? createFont(ck, typeface, 10) : null
+      const valueFont = showValue ? createFont(ck, typeface, VALUE_FONT_SIZE) : null
+      const titleFont = label ? createFont(ck, typeface, LABEL_FONT_SIZE) : null
+      const valueText = formatValue(animatedValue)
+      const { cx, cy, outerRadius } = fitGauge(w, h, startAngle, endAngle, {
+        ticks: showTicks,
+        minMaxLabelHalfWidths: minMaxFont
+          ? [textWidth(ck, formatValue(lo), minMaxFont, 6) / 2, textWidth(ck, formatValue(hi), minMaxFont, 6) / 2]
+          : null,
+        valueHalfWidth: valueFont ? textWidth(ck, valueText, valueFont, 14) / 2 : null,
+        labelHalfWidth: titleFont && label ? textWidth(ck, label, titleFont, 7) / 2 : null
+      })
+      const arcWidth = outerRadius * ARC_WIDTH_RATIO
       const innerRadius = outerRadius - arcWidth
 
       // Draw track
@@ -258,10 +388,10 @@ export function GaugeChart({
           const tickAngleRad = degreesToRadians(tickAngle)
 
           const isMajor = i === 0 || i === ticks || i === Math.floor(ticks / 2)
-          const tickLength = isMajor ? 8 : 5
+          const tickLength = isMajor ? MAJOR_TICK_LENGTH : 5
 
-          const tickStart = polarToCartesian(cx, cy, outerRadius + 2, tickAngleRad)
-          const tickEnd = polarToCartesian(cx, cy, outerRadius + 2 + tickLength, tickAngleRad)
+          const tickStart = polarToCartesian(cx, cy, outerRadius + TICK_OFFSET, tickAngleRad)
+          const tickEnd = polarToCartesian(cx, cy, outerRadius + TICK_OFFSET + tickLength, tickAngleRad)
 
           drawLine(canvas, ck, tickStart.x, tickStart.y, tickEnd.x, tickEnd.y, tickPaint)
         }
@@ -270,20 +400,20 @@ export function GaugeChart({
       }
 
       // Draw labels at min/max
-      if (showLabels) {
-        const labelFont = createFont(ck, typeface, 10)
+      if (minMaxFont) {
+        const labelFont = minMaxFont
         const labelPaint = new ck.Paint()
         labelPaint.setColor(createColor(ck, theme.textMuted))
         labelPaint.setAntiAlias(true)
 
         // Min label
         const minAngleRad = degreesToRadians(startAngle)
-        const minPos = polarToCartesian(cx, cy, outerRadius + 18, minAngleRad)
+        const minPos = polarToCartesian(cx, cy, outerRadius + MIN_MAX_LABEL_OFFSET, minAngleRad)
         drawText(canvas, ck, formatValue(lo), minPos.x, minPos.y + 4, labelFont, labelPaint, "center")
 
         // Max label
         const maxAngleRad = degreesToRadians(endAngle)
-        const maxPos = polarToCartesian(cx, cy, outerRadius + 18, maxAngleRad)
+        const maxPos = polarToCartesian(cx, cy, outerRadius + MIN_MAX_LABEL_OFFSET, maxAngleRad)
         drawText(canvas, ck, formatValue(hi), maxPos.x, maxPos.y + 4, labelFont, labelPaint, "center")
 
         labelFont.delete()
@@ -315,8 +445,7 @@ export function GaugeChart({
       centerPaint.delete()
 
       // Draw value
-      if (showValue) {
-        const valueFont = createFont(ck, typeface, 24)
+      if (valueFont) {
         const valuePaint = new ck.Paint()
         valuePaint.setColor(createColor(ck, theme.text))
         valuePaint.setAntiAlias(true)
@@ -324,9 +453,9 @@ export function GaugeChart({
         drawText(
           canvas,
           ck,
-          formatValue(animatedValue),
+          valueText,
           cx,
-          cy + innerRadius * 0.4,
+          cy + outerRadius * VALUE_BASELINE_RATIO,
           valueFont,
           valuePaint,
           "center"
@@ -337,8 +466,8 @@ export function GaugeChart({
       }
 
       // Draw label
-      if (label) {
-        const labelFont = createFont(ck, typeface, 12)
+      if (titleFont && label) {
+        const labelFont = titleFont
         const labelPaint = new ck.Paint()
         labelPaint.setColor(createColor(ck, theme.textMuted))
         labelPaint.setAntiAlias(true)
@@ -348,7 +477,7 @@ export function GaugeChart({
           ck,
           label,
           cx,
-          h - 8,
+          cy + outerRadius * VALUE_BASELINE_RATIO + LABEL_BELOW_VALUE,
           labelFont,
           labelPaint,
           "center"

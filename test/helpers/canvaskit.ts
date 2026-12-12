@@ -1,8 +1,9 @@
 // Loads the real CanvasKit (Node build from the canvaskit-wasm devDependency)
-// once per worker, plus a deterministic test typeface.
+// once per worker, plus the bundled Inter typeface for deterministic metrics.
 import fs from "node:fs"
 import path from "node:path"
 import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
 import type { CanvasKit, Typeface } from "canvaskit-wasm"
 
 const require = createRequire(import.meta.url)
@@ -23,49 +24,49 @@ export function getCanvasKit(): Promise<CanvasKit> {
 }
 
 /**
- * Font files tried, in order. The npm build's `Typeface.GetDefault()` returns
- * null under Node, so text would measure 0 wide; a system TTF gives real
- * metrics. Common Linux (CI), macOS and Windows locations; when none exists
- * the suites run with a null typeface only, which is a supported mode too.
- * Set TEST_FONT=/path/to/font.ttf to pick one, or TEST_FONT=none to disable.
+ * The Inter Regular TTF shipped in the package (`public/wasm/canvaskit/`), the
+ * same font `SkiaProvider` loads by default. Using it keeps text metrics
+ * identical on CI, macOS and Windows. (The npm build's `Typeface.GetDefault()`
+ * returns null under Node, so without a font text would measure 0 wide.)
  */
-const FONT_CANDIDATES = [
-  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-  "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-  "/usr/share/fonts/TTF/DejaVuSans.ttf",
-  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-  "/System/Library/Fonts/Supplemental/Arial.ttf",
-  "/Library/Fonts/Arial.ttf",
-  "C:\\Windows\\Fonts\\arial.ttf"
-]
+export const BUNDLED_FONT = fileURLToPath(new URL("../../public/wasm/canvaskit/Inter-Regular.ttf", import.meta.url))
 
 export interface TestTypeface {
   typeface: Typeface | null
   source: string
 }
 
-/** Returns a real typeface when a font file is available, else null. */
+function typefaceFromFile(ck: CanvasKit, file: string): Typeface | null {
+  const data = fs.readFileSync(file)
+  return ck.Typeface.MakeTypefaceFromData(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
+  )
+}
+
+/** The bundled Inter typeface, regardless of TEST_FONT (for tests that check real text metrics). */
+export function loadBundledTypeface(ck: CanvasKit): Typeface {
+  const tf = typefaceFromFile(ck, BUNDLED_FONT)
+  if (!tf) throw new Error(`CanvasKit could not load the bundled font ${BUNDLED_FONT}`)
+  return tf
+}
+
+/**
+ * The typeface the suites draw with: the bundled Inter by default.
+ * Set TEST_FONT=/path/to/font.ttf to pick another font, or TEST_FONT=none to
+ * run with a null typeface only (a supported mode too).
+ */
 export function loadTestTypeface(ck: CanvasKit): TestTypeface {
   const env = process.env.TEST_FONT
   if (env === "none") return { typeface: null, source: "null" }
-  const def = ck.Typeface?.GetDefault?.() ?? null
-  if (def) return { typeface: def, source: "GetDefault()" }
-  for (const file of env ? [env] : FONT_CANDIDATES) {
-    try {
-      if (!fs.existsSync(file)) continue
-      const data = fs.readFileSync(file)
-      const tf = ck.Typeface.MakeTypefaceFromData(
-        data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
-      )
-      if (tf) return { typeface: tf, source: path.basename(file) }
-    } catch {
-      // try the next candidate
-    }
+  if (env) {
+    const tf = typefaceFromFile(ck, env)
+    if (!tf) throw new Error(`TEST_FONT=${env}: CanvasKit could not load this font`)
+    return { typeface: tf, source: path.basename(env) }
   }
-  return { typeface: null, source: "null" }
+  return { typeface: loadBundledTypeface(ck), source: path.basename(BUNDLED_FONT) }
 }
 
-/** Typeface modes to run text-drawing suites under: always null, plus a real font if found. */
+/** Typeface modes to run text-drawing suites under: always null, plus the real font unless TEST_FONT=none. */
 export function typefaceModes(ck: CanvasKit): TestTypeface[] {
   const real = loadTestTypeface(ck)
   return real.typeface ? [{ typeface: null, source: "null" }, real] : [real]

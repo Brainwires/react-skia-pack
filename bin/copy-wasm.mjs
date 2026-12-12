@@ -1,20 +1,22 @@
 #!/usr/bin/env node
-// Copies the CanvasKit WASM runtime shipped with @brainwires/react-skia-pack
-// into an app's static directory. Dependency-free.
+// Copies the CanvasKit WASM runtime and the default font (Inter, SIL OFL 1.1)
+// shipped with @brainwires/react-skia-pack into an app's static directory.
+// Dependency-free.
 import { copyFile, mkdir, stat } from "node:fs/promises"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const FILES = ["canvaskit.js", "canvaskit.wasm"]
+const FILES = ["canvaskit.js", "canvaskit.wasm", "Inter-Regular.ttf", "Inter-LICENSE.txt"]
 const DEFAULT_DEST = "public/wasm/canvaskit"
 const SOURCE_DIR = fileURLToPath(new URL("../public/wasm/canvaskit/", import.meta.url))
 
 const USAGE = `Usage: react-skia-pack copy-wasm [destDir]
 
-Copies ${FILES.join(" and ")} into destDir (default: ${DEFAULT_DEST}),
-resolved relative to the current working directory. Serve that directory
-statically and point <SkiaProvider wasmPath="..."> at its URL
-(the default wasmPath is "/wasm/canvaskit/").
+Copies ${FILES.join(", ")} into destDir
+(default: ${DEFAULT_DEST}), resolved relative to the current working
+directory. Serve that directory statically and point
+<SkiaProvider wasmPath="..."> at its URL (the default wasmPath is
+"/wasm/canvaskit/"; the default font is loaded from the same directory).
 
 Options:
   -h, --help   Show this help`
@@ -46,7 +48,7 @@ async function main(argv) {
     await copyWasm(rest[0])
     return 0
   } catch (err) {
-    console.error(`react-skia-pack: failed to copy CanvasKit WASM: ${err instanceof Error ? err.message : err}`)
+    console.error(`react-skia-pack: failed to copy CanvasKit WASM / font files: ${err instanceof Error ? err.message : err}`)
     return 1
   }
 }

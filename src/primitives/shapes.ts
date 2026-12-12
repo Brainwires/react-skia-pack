@@ -239,12 +239,9 @@ export function drawLine(
   y2: number,
   paint: Paint
 ): void {
-  const builder = new ck.PathBuilder()
-  builder.moveTo(x1, y1)
-  builder.lineTo(x2, y2)
-  const path = builder.detachAndDelete()
-  canvas.drawPath(path, paint)
-  path.delete()
+  // canvas.drawLine always strokes, even with a Fill-style paint (a line path
+  // drawn with a fill paint renders nothing).
+  canvas.drawLine(x1, y1, x2, y2, paint)
 }
 
 // Draw multiple lines efficiently
@@ -254,16 +251,23 @@ export function drawLines(
   lines: Array<[Point, Point]>,
   paint: Paint
 ): void {
-  const builder = new ck.PathBuilder()
-
+  // canvas.drawLine always strokes (a path of open segments drawn with a
+  // Fill-style paint renders nothing), like drawLine above.
   for (const [start, end] of lines) {
-    builder.moveTo(start.x, start.y)
-    builder.lineTo(end.x, end.y)
+    canvas.drawLine(start.x, start.y, end.x, end.y, paint)
   }
+}
 
-  const path = builder.detachAndDelete()
-  canvas.drawPath(path, paint)
-  path.delete()
+/**
+ * Draws an open path with a stroked copy of `paint`: an open path drawn with
+ * a Fill-style paint would instead render as an implicitly closed, filled
+ * shape (or nothing at all).
+ */
+function strokeOpenPath(canvas: Canvas, ck: CanvasKit, path: Path, paint: Paint): void {
+  const strokePaint = paint.copy()
+  strokePaint.setStyle(ck.PaintStyle.Stroke)
+  canvas.drawPath(path, strokePaint)
+  strokePaint.delete()
 }
 
 // Draw a polyline (connected line segments)
@@ -283,7 +287,7 @@ export function drawPolyline(
   }
 
   const path = builder.detachAndDelete()
-  canvas.drawPath(path, paint)
+  strokeOpenPath(canvas, ck, path, paint)
   path.delete()
 }
 
@@ -320,7 +324,7 @@ export function drawSmoothCurve(
   }
 
   const path = builder.detachAndDelete()
-  canvas.drawPath(path, paint)
+  strokeOpenPath(canvas, ck, path, paint)
   path.delete()
 }
 

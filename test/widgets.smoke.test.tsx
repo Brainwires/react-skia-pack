@@ -8,8 +8,9 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { captured, resetCaptured, type CapturedCanvas } from "./helpers/canvas-stubs"
-import { getCanvasKit, loadTestTypeface } from "./helpers/canvaskit"
+import { getCanvasKit, loadBundledTypeface, loadTestTypeface } from "./helpers/canvaskit"
 import { runDraw, type DrawResult } from "./helpers/draw"
+import type { Typeface } from "canvaskit-wasm"
 
 vi.mock("../src/skia-canvas", () => import("./helpers/canvas-stubs"))
 vi.mock("../src/skia-interactive-canvas", () => import("./helpers/canvas-stubs"))
@@ -17,6 +18,8 @@ vi.mock("../src/skia-interactive-canvas", () => import("./helpers/canvas-stubs")
 const W: Record<string, any> = await import("../src/widgets")
 const ck = await getCanvasKit()
 const { typeface } = loadTestTypeface(ck)
+// Layout checks always use the bundled Inter (independent of TEST_FONT).
+const inter = loadBundledTypeface(ck)
 
 const interactionStates = [
   { isHovering: false, isPressed: false, pointerPosition: null, activePointerId: null },
@@ -30,7 +33,8 @@ interface Rendered {
   frames: Array<DrawResult & { kind: string; state: number }>
 }
 
-function render(Component: any, props: any): Rendered {
+/** Renders and draws every canvas; state 0 is drawn with `firstTypeface`, the others with null. */
+function render(Component: any, props: any, firstTypeface: Typeface | null = typeface): Rendered {
   resetCaptured()
   const html = renderToStaticMarkup(createElement(Component, props))
   const canvases = [...captured]
@@ -38,7 +42,7 @@ function render(Component: any, props: any): Rendered {
   for (const c of canvases) {
     const states = c.kind === "SkiaInteractiveCanvas" ? interactionStates : [undefined]
     states.forEach((state, si) => {
-      const tf = si === 0 ? typeface : null
+      const tf = si === 0 ? firstTypeface : null
       const r = state ? runDraw(ck, c.props, tf, state) : runDraw(ck, c.props, tf)
       frames.push({ ...r, kind: c.kind, state: si })
     })
@@ -229,5 +233,48 @@ describe("widget markup / ARIA", () => {
       r.frames.filter((f) => f.state === 0).reduce((n, f) => n + f.calls.filter((c) => c.method === "drawCircle").length, 0)
     // Play button only, vs. play + mute + volume thumb
     expect(circles(off)).toBeLessThan(circles(get("Audio default")))
+  })
+})
+
+describe("widget layout", () => {
+  it("Slider value label clears the thumb and stays inside the canvas", () => {
+    const r = render(W.SkiaSlider, { value: 40, onChange: noop, width: 280, height: 40, showValue: true }, inter)
+    // State 0 is the frame drawn with the real typeface (idle thumb)
+    const frame = r.frames.find((f) => f.state === 0)!
+    expect(frame.error).toBeNull()
+    const [, cy, radius] = frame.calls.filter((c) => c.method === "drawCircle").at(-1)!.args as number[]
+    const label = frame.calls.find((c) => c.method === "drawTextBlob")!
+    const baseline = label.args[2] as number
+    const font = new ck.Font(inter, 12)
+    const { descent, ascent } = font.getMetrics()
+    font.delete()
+    // A few px of clearance above the thumb
+    expect(baseline + descent).toBeLessThanOrEqual(cy - radius - 3)
+    expect(baseline + ascent).toBeGreaterThanOrEqual(0) // ascent is negative
+    // Room below for the largest (pressed: 1.2x, plus 3px focus ring) thumb
+    expect(cy + radius * 1.2 + 3).toBeLessThanOrEqual(40)
+  })
+  it("RangeSlider value labels clear their thumbs and stay inside the canvas", () => {
+    for (const value of [[20, 70], [0, 100]]) {
+      const r = render(W.SkiaRangeSlider, { value, onChange: noop, width: 280, height: 40, showValues: true }, inter)
+      const frame = r.frames.find((f) => f.state === 0)!
+      expect(frame.error).toBeNull()
+      const thumbs = frame.calls.filter((c) => c.method === "drawCircle").map((c) => c.args as number[])
+      const labels = frame.calls.filter((c) => c.method === "drawTextBlob")
+      expect(labels).toHaveLength(2)
+      const font = new ck.Font(inter, 11)
+      const { descent, ascent } = font.getMetrics()
+      font.delete()
+      const cy = thumbs[0][1]
+      const radius = Math.max(...thumbs.map((t) => t[2]))
+      for (const label of labels) {
+        const baseline = label.args[2] as number
+        expect(baseline + descent).toBeLessThanOrEqual(cy - radius - 3)
+        expect(baseline + ascent).toBeGreaterThanOrEqual(0) // ascent is negative
+        expect(label.args[1] as number).toBeGreaterThanOrEqual(0)
+      }
+      // Room below for the largest (pressed: 1.15x, plus 3px focus ring) thumb
+      expect(cy + radius * 1.15 + 3).toBeLessThanOrEqual(40)
+    }
   })
 })

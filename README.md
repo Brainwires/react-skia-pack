@@ -31,9 +31,10 @@ Requires React 18 or newer. This library renders to a DOM `<canvas>` and runs in
 
 ### Serving the CanvasKit WASM files
 
-The package ships the CanvasKit runtime (`canvaskit.js` + `canvaskit.wasm`) in
-`node_modules/@brainwires/react-skia-pack/public/wasm/canvaskit/`. `SkiaProvider` loads it at runtime from
-`/wasm/canvaskit/` by default, so your app must serve those files. Pick one:
+The package ships the CanvasKit runtime (`canvaskit.js` + `canvaskit.wasm`) and the default font
+(`Inter-Regular.ttf`, with its license `Inter-LICENSE.txt`) in
+`node_modules/@brainwires/react-skia-pack/public/wasm/canvaskit/`. `SkiaProvider` loads them at runtime
+from `/wasm/canvaskit/` by default, so your app must serve those files. Pick one:
 
 1. **Copy into your app's static directory** with the bundled CLI:
 
@@ -55,8 +56,15 @@ The package ships the CanvasKit runtime (`canvaskit.js` + `canvaskit.wasm`) in
 2. **Load from a CDN** by pointing `wasmPath` at it (the version must match the bundled CanvasKit):
 
    ```tsx
-   <SkiaProvider wasmPath="https://unpkg.com/canvaskit-wasm@0.42.0/bin/full/">
+   <SkiaProvider
+     wasmPath="https://unpkg.com/canvaskit-wasm@0.42.0/bin/full/"
+     fontUrl="/fonts/Inter-Regular.ttf"
+   >
    ```
+
+   The `canvaskit-wasm` package on a CDN does not contain the Inter font, so serve it yourself and
+   pass `fontUrl` (or `fontUrl={null}` to use CanvasKit's built-in monospace font). Otherwise the
+   font request fails and the provider falls back to the monospace font with a console warning.
 
 ### TypeScript types for custom drawing
 
@@ -368,15 +376,34 @@ import {
 | `wasmPath` | `string` | `"/wasm/canvaskit/"` | Path to WASM files. Only one CanvasKit instance exists per page; the first provider to load decides the path |
 | `renderer` | `"auto" \| "webgl" \| "software"` | `"auto"` | Rasterizer for every canvas under this provider. `"auto"` uses WebGL until `maxWebGLContexts` canvases exist, then falls back to software |
 | `maxWebGLContexts` | `number` | `8` | In `"auto"` mode, how many WebGL-backed canvases may exist before new ones render in software. Browsers drop contexts at roughly 16, so leave headroom for the rest of the app |
+| `fontUrl` | `string \| null` | `` `${wasmPath}Inter-Regular.ttf` `` | Font (TTF / OTF / WOFF / WOFF2) used for all canvas text. Fetched in parallel with CanvasKit; `null` uses CanvasKit's built-in monospace font. On a failed download or an undecodable file the provider warns once and falls back to the built-in font |
 
 Pages with many charts (dashboards) can stay well under the browser's WebGL context limit by lowering
 `maxWebGLContexts` or using `renderer="software"`.
 
+### Fonts
+
+Chart and widget text is drawn with [Inter](https://rsms.me/inter/) Regular (v4.1, about 400 KB), which
+ships with the package and is copied next to the WASM files by `react-skia-pack copy-wasm`. Inter is
+licensed under the SIL Open Font License 1.1; the license text is copied alongside it as
+`Inter-LICENSE.txt`. Keep that file with the font when you redistribute it.
+
+To use another font, pass its URL; to skip the download entirely, pass `null`:
+
+```tsx
+<SkiaProvider fontUrl="/fonts/MyBrandFont.ttf">   {/* your own font */}
+<SkiaProvider fontUrl={null}>                      {/* CanvasKit's built-in monospace font */}
+```
+
+The typeface is loaded once per URL and shared by every provider on the page. If it cannot be fetched
+or decoded, text still renders with the built-in monospace font and one `console.warn` explains why.
+
 ### Serving WASM Files
 
-By default `SkiaProvider` requests `/wasm/canvaskit/canvaskit.js` and `/wasm/canvaskit/canvaskit.wasm`.
-Run `npx react-skia-pack copy-wasm` to place them in `public/wasm/canvaskit/`, which Next.js, Vite and
-Create React App all serve from the site root. If you copy them elsewhere, set `wasmPath` to the matching
+By default `SkiaProvider` requests `/wasm/canvaskit/canvaskit.js`, `/wasm/canvaskit/canvaskit.wasm` and
+`/wasm/canvaskit/Inter-Regular.ttf`. Run `npx react-skia-pack copy-wasm` to place them (plus
+`Inter-LICENSE.txt`) in `public/wasm/canvaskit/`, which Next.js, Vite and Create React App all serve from
+the site root. If you copy them elsewhere, set `wasmPath` to the matching
 URL (with a trailing `/`):
 
 ```bash
@@ -455,6 +482,9 @@ Contributions welcome! Please open an issue or pull request on
 ## License
 
 MIT © Brainwires
+
+The bundled Inter font (`public/wasm/canvaskit/Inter-Regular.ttf`) is © The Inter Project Authors and
+licensed under the [SIL Open Font License 1.1](./public/wasm/canvaskit/Inter-LICENSE.txt).
 
 ## Acknowledgments
 

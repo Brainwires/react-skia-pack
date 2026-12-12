@@ -3,8 +3,12 @@
 2.0 upgrades the bundled CanvasKit runtime from `canvaskit-wasm` 0.40 to **0.42** and tightens a few
 runtime behaviours. Most apps that only render the built-in charts and widgets need just two steps:
 
-1. Re-copy the WASM files (`npx react-skia-pack copy-wasm`), since the runtime changed.
+1. Re-copy the WASM files (`npx react-skia-pack copy-wasm`), since the runtime changed. This now
+   also copies the default font, `Inter-Regular.ttf`, and its license `Inter-LICENSE.txt`.
 2. Make sure every component is rendered inside a `<SkiaProvider>`.
+
+Text is now drawn with the bundled Inter font instead of CanvasKit's monospace font, so text metrics
+change and layouts that depend on text width may shift (see "Default font: Inter" below).
 
 If you write custom `onDraw` callbacks, or use `@brainwires/react-skia-pack/primitives`, read the
 CanvasKit 0.42 section too.
@@ -162,6 +166,24 @@ To keep them in sync automatically, add it to your own `package.json`:
   }
 }
 ```
+
+## Default font: Inter
+
+1.x drew all canvas text with CanvasKit's embedded monospace font (`Typeface.GetDefault()`). 2.0 loads
+the bundled Inter Regular (SIL OFL 1.1) from `${wasmPath}Inter-Regular.ttf`, so:
+
+- **Serve the font.** `npx react-skia-pack copy-wasm` copies `Inter-Regular.ttf` and
+  `Inter-LICENSE.txt` next to `canvaskit.js` / `canvaskit.wasm`. If you copy the WASM files some other
+  way, copy these two as well.
+- **Text metrics change.** Inter is proportional and narrower than the monospace font, so label
+  widths, truncation points and anything you lay out around measured text may shift. Re-check
+  screenshots and custom `onDraw` code that positions text.
+- **CDN `wasmPath`.** A CDN copy of `canvaskit-wasm` (for example unpkg) does not contain the font.
+  Pass `fontUrl` pointing at a copy you serve, or the provider warns once and falls back to the
+  monospace font.
+- **Keep the old look** with `<SkiaProvider fontUrl={null}>`, which skips the download and uses
+  CanvasKit's built-in monospace font as in 1.x. Any other TTF / OTF / WOFF / WOFF2 works via
+  `fontUrl="/fonts/YourFont.ttf"`.
 
 ## Components and hooks now require `<SkiaProvider>`
 

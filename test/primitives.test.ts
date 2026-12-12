@@ -175,6 +175,35 @@ describe("draw helpers", () => {
     stroke.delete()
     surface.dispose()
   })
+  it("line helpers stroke even with a default (Fill-style) paint", () => {
+    const fill = new ck.Paint()
+    fill.setColor(ck.BLACK)
+    fill.setStrokeWidth(2)
+    const draws: Array<[string, (c: any) => void]> = [
+      ["drawLine", (c) => P.drawLine(c, ck, 5, 50, 95, 50, fill)],
+      ["drawLines", (c) => P.drawLines(c, ck, [[{ x: 5, y: 50 }, { x: 95, y: 50 }]], fill)],
+      // A V shape: filled it would cover the triangle's interior, stroked only its two edges
+      ["drawPolyline", (c) => P.drawPolyline(c, ck, [{ x: 5, y: 5 }, { x: 50, y: 95 }, { x: 95, y: 5 }], fill)],
+      ["drawSmoothCurve", (c) => P.drawSmoothCurve(c, ck, [{ x: 5, y: 5 }, { x: 50, y: 95 }, { x: 95, y: 5 }], 1, fill)]
+    ]
+    for (const [name, draw] of draws) {
+      const surface = ck.MakeSurface(100, 100)!
+      draw(surface.getCanvas())
+      surface.flush()
+      const img = surface.makeImageSnapshot()
+      const px = img.readPixels(0, 0, {
+        width: 100, height: 100, colorType: ck.ColorType.RGBA_8888, alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB
+      })!
+      let painted = 0
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 0) painted++
+      expect(painted, `${name} painted`).toBeGreaterThan(50)
+      // Not filled: the inside of the V (around 50,30) stays empty
+      expect(px[(30 * 100 + 50) * 4 + 3], `${name} not filled`).toBe(0)
+      img.delete()
+      surface.dispose()
+    }
+    fill.delete()
+  })
 })
 
 describe("path-utils edge cases stay finite", () => {

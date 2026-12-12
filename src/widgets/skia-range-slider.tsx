@@ -10,7 +10,8 @@ import {
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { clamp } from "../utils/geometry"
 import { drawRoundedRect } from "../primitives/shapes"
-import { drawText, createFont } from "../primitives/text"
+import { drawText, createFont, getFontMetrics } from "../primitives/text"
+import { textWidth } from "../internal/text-width"
 import { useAnimation, easing } from "../utils/animation"
 import { keyToDirection, directionToValue } from "../utils/interaction"
 import {
@@ -59,6 +60,25 @@ export interface SkiaRangeSliderProps {
 type ThumbType = "start" | "end" | null
 
 const DEFAULT_THUMB_LABELS: [string, string] = ["Minimum", "Maximum"]
+
+/** Font size of the value labels. */
+const VALUE_FONT_SIZE = 11
+/** Gap between the thumb (or its focus ring) and the value label above it. */
+const VALUE_LABEL_GAP = 4
+/** Height reserved above the thumbs for a horizontal value label (ascent + descent of an 11px font). */
+const VALUE_LABEL_HEIGHT = Math.ceil(VALUE_FONT_SIZE * 1.25)
+
+/**
+ * Vertical centre of a horizontal track. With value labels the track moves
+ * down far enough that a label clears the largest (pressed + focus ring)
+ * thumb, as long as the canvas is tall enough.
+ */
+function horizontalTrackY(h: number, thumbRadius: number, showValues: boolean): number {
+  if (!showValues) return h / 2
+  const maxThumbExtent = thumbRadius * 1.15 + 3
+  const needed = maxThumbExtent + VALUE_LABEL_GAP + VALUE_LABEL_HEIGHT
+  return Math.max(h / 2, Math.min(needed, h - maxThumbExtent))
+}
 
 /**
  * Keyboard model (WAI-ARIA multi-thumb slider): each thumb is its own
@@ -307,7 +327,7 @@ export function SkiaRangeSlider({
 
       const startPos = getThumbPosition(animatedStart)
       const endPos = getThumbPosition(animatedEnd)
-      const centerY = h / 2
+      const centerY = isHorizontal ? horizontalTrackY(h, thumbRadius, showValues) : h / 2
       const centerX = w / 2
 
       // Create paints
@@ -360,13 +380,24 @@ export function SkiaRangeSlider({
 
         // Draw value labels
         if (showValues) {
-          const font = createFont(ck, typeface, 11)
+          const font = createFont(ck, typeface, VALUE_FONT_SIZE)
+          const metrics = getFontMetrics(font)
           const textPaint = new ck.Paint()
           textPaint.setColor(createColor(ck, theme.text))
           textPaint.setAntiAlias(true)
 
-          drawText(canvas, ck, format(animatedStart), startPos, Math.max(11, centerY - thumbRadius * 1.15 - 4), font, textPaint, "center")
-          drawText(canvas, ck, format(animatedEnd), endPos, Math.max(11, centerY - thumbRadius * 1.15 - 4), font, textPaint, "center")
+          // Each label clears its own thumb (and focus ring), kept inside the canvas
+          const drawValueLabel = (thumb: "start" | "end", val: number, pos: number, scale: number) => {
+            const text = format(val)
+            const ring = focusVisible && focusedThumb === thumb && !disabled ? 3 : 0
+            const thumbTop = centerY - thumbRadius * scale - ring
+            const baseline = Math.max(metrics.ascent, thumbTop - VALUE_LABEL_GAP - metrics.descent)
+            const halfWidth = textWidth(ck, text, font, 6.5) / 2
+            const labelX = Math.max(halfWidth, Math.min(w - halfWidth, pos))
+            drawText(canvas, ck, text, labelX, baseline, font, textPaint, "center")
+          }
+          drawValueLabel("start", animatedStart, startPos, startScale)
+          drawValueLabel("end", animatedEnd, endPos, endScale)
 
           font.delete()
           textPaint.delete()
@@ -443,7 +474,7 @@ export function SkiaRangeSlider({
     const pos = getThumbPosition(val)
     const size = thumbRadius * 2
     return isHorizontal
-      ? overlayStyle(pos - thumbRadius, height / 2 - thumbRadius, size, size)
+      ? overlayStyle(pos - thumbRadius, horizontalTrackY(height, thumbRadius, showValues) - thumbRadius, size, size)
       : overlayStyle(width / 2 - thumbRadius, pos - thumbRadius, size, size)
   }
 
