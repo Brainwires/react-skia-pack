@@ -1,0 +1,114 @@
+# Changelog
+
+All notable changes to `@brainwires/react-skia-pack` are documented here. The project follows
+[Semantic Versioning](https://semver.org/).
+
+## 2.0.0
+
+A production-readiness release: correct packaging for every module system and for React Server
+Components, CanvasKit 0.42, a rendering core that survives many canvases and lost GPU contexts, a
+large set of leak and edge-case crash fixes, accessible widgets, and an automated test suite.
+
+**Upgrading from 1.x:** see [MIGRATION.md](./MIGRATION.md). In short: re-copy the WASM files with
+`npx react-skia-pack copy-wasm`, render everything inside `<SkiaProvider>`, and move custom path code
+to `PathBuilder`.
+
+### Breaking changes
+
+- **CanvasKit 0.42.** The bundled runtime (`public/wasm/canvaskit/`) and the optional
+  `canvaskit-wasm` peer range move from 0.40 to `^0.42.0`. `Path` is immutable in 0.42; path
+  construction now goes through `PathBuilder`.
+- **Primitives:** `createPath`, `moveTo`, `lineTo`, `quadTo`, `cubicTo` and `closePath` now take and
+  return a `PathBuilder`; `transformPath` takes `ck` as its first argument. The other generators keep
+  their signatures and still return a `Path` the caller must `delete()`.
+- **No `postinstall` script.** Installing the package no longer writes into your project. Copy the
+  WASM files explicitly with the new `react-skia-pack copy-wasm [destDir]` CLI.
+- **`<SkiaProvider>` is required.** `useSkia()`, `useCanvasKit()`, `useTypeface()` and every
+  canvas, chart and widget throw a clear error outside a provider instead of silently drawing
+  nothing.
+- **`SkiaCanvas` renders `role="img"`** by default (pass an `aria-label`, or override the role).
+- **`SkiaInteractiveCanvas` `ref.redraw()` is coalesced** to the next animation frame instead of
+  drawing synchronously.
+- **Node.js >= 20** is required to install and build (was >= 18).
+
+### Packaging
+
+- Correct dual CJS / ESM exports with separate type declarations for each (`.d.ts` / `.d.mts`) for
+  every entry point (`.`, `./charts`, `./widgets`, `./primitives`, `./utils`); passes `publint
+  --strict` and are-the-types-wrong (`node16` profile). Added `"type": "commonjs"` and
+  `./package.json` to `exports`.
+- `"use client"` is now the very first statement of every built file (CJS code splitting used to push
+  it out of the directive prologue), so the components work from Next.js App Router server
+  components.
+- The published file list is declared through `files` (the `.npmignore` is gone); the package ships
+  `dist`, the CanvasKit runtime, the `copy-wasm` CLI and the docs only.
+
+### Rendering core
+
+- New `renderer` (`"auto" | "webgl" | "software"`) and `maxWebGLContexts` (default 8) props on
+  `SkiaProvider`. In `"auto"` mode canvases use WebGL until a page-wide budget is reached, then the
+  software rasterizer, so dashboards with many charts no longer lose WebGL contexts.
+- WebGL context loss is handled: the affected canvas releases its GPU resources and remounts in
+  software mode. WebGL surface creation failures fall back to software as well.
+- Surfaces are created and destroyed only when the canvas size, device pixel ratio or renderer
+  changes, no longer on every draw-callback, theme or interaction-state change. Redraws are
+  coalesced to one per animation frame, and the GL context, `GrDirectContext` and surface are each
+  freed exactly once (unmount, resize, StrictMode, context loss).
+- Device pixel ratio changes (browser zoom, moving between displays) re-render at the new resolution.
+- A throwing `onDraw` no longer leaves the canvas matrix / clip stack dirty or kills the animation
+  loop; the error is logged once per canvas.
+- One shared `MutationObserver` tracks the dark theme for all canvases (was one per canvas).
+- CanvasKit loading retries after a failed attempt, and a neutral, configurable placeholder
+  (`loadingFallback` / `errorFallback`) is shown while loading or after a failure.
+
+### Fixes
+
+- **Memory leaks:** CanvasKit objects (paints, paths, path builders, fonts, text blobs, shaders,
+  image / mask / color filters) are released on every code path in charts, widgets and primitives;
+  effects helpers return exactly one caller-owned object; `loadImage` deduplicates concurrent loads
+  of the same URL; the audio player closes its `AudioContext` on unmount.
+- **Edge cases that crashed or drew garbage:** empty data, single points, all-equal values,
+  negative values, `NaN` / `Infinity`, `min === max`, reversed ranges, zero / negative segment or
+  tick counts, empty color arrays, very large inputs (150k-point series; `min` / `max` over 300k
+  values no longer overflow the call stack) and values near the float resolution limit (`1e16`)
+  no longer throw, hang or pass non-finite numbers to CanvasKit.
+- `dashPath` now actually applies the dash pattern; `combinePaths` uses `Path.MakeFromOp`.
+- `arrowPath` now honors `headWidth` (the head was a fixed ±30° wedge); with the defaults (10/6) the head is narrower than before.
+- Chart legends (line, area, scatter, radar, pie) are spaced by measured text width instead of a per-character estimate.
+- `SkiaAudioPlayer` keeps (suspends) its Web Audio graph while hidden in `<Activity>` instead of closing it, so audio is not silent when shown again; it is closed only on real unmount.
+- `drawTiledImage` no longer loops forever on a zero-size image.
+- Heatmap cell keys no longer collide for labels containing `-`; pie and treemap ignore
+  non-positive values consistently; gauge thresholds define bands as documented; bar charts and
+  sparkline bars grow from a zero baseline (negative values hang below it).
+- `LineChart`: `xAxisLabel` / `yAxisLabel` are now drawn as axis titles, and custom `xAxisLabels`
+  are ellipsized by measured width instead of being cut to 5 characters.
+- Slider, range slider and knob snap to the step grid counted from `min` (min = 1, step = 2 gives
+  1, 3, 5, ...) without floating-point error; `roundToStep` gained an optional `min` argument.
+- Knob pointer mapping matches where the indicator is drawn for any start / end angle.
+- `useAnimation` retargets from the current animated value and resets `isAnimating` when cancelled.
+- `SkiaMeter` peak hold drops to the current level after `peakHoldTime`.
+- `SkiaAudioPlayer`: playback state follows the media element (including blocked autoplay), the
+  Web Audio graph is built lazily and only for same-origin or CORS-enabled sources (cross-origin
+  audio no longer plays silence), StrictMode remounts reuse the graph, and the `showTimeline` /
+  `showVolume` props are now implemented.
+
+### Accessibility
+
+- Sliders, range slider (a group of two thumbs), knob, switch, progress and meter expose the
+  proper ARIA roles and values (`aria-valuenow` / `min` / `max` / `valuetext`, `aria-checked`,
+  `aria-orientation`), accept `aria-label` / `aria-labelledby`, and support the standard keys
+  (arrows, PageUp / PageDown, Home / End).
+- Keyboard focus is drawn as an in-canvas focus ring (`:focus-visible` only).
+- The audio player backs its drawn controls with transparent native controls (play / pause, seek,
+  volume, mute), so they are reachable with Tab and announced by screen readers.
+- Charts accept an `aria-label` and default to a descriptive one.
+
+### Tooling
+
+- Vitest test suite: smoke tests that render every chart and widget across edge-case fixtures and
+  run their draw callbacks on a real CanvasKit 0.42 raster surface (checking for exceptions,
+  non-finite arguments and leaked native objects), unit tests for primitives and utilities, and
+  jsdom tests for hooks, the audio player and the surface / WebGL-budget lifecycle.
+- ESLint 9 flat config (typescript-eslint, React Hooks rules).
+- CI runs typecheck, lint, build, package lint (publint + are-the-types-wrong) and tests on Node 20,
+  22 and 24; publishing runs the same checks first.

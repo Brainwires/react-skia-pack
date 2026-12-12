@@ -32,7 +32,24 @@ export interface HeatmapChartProps {
   minValue?: number
   maxValue?: number
   formatValue?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Heatmap chart". */
+  "aria-label"?: string
 }
+
+const DEFAULT_HEATMAP_COLOR_SCALE: ColorTuple[] = [
+  [0.2, 0.4, 0.8, 1.0], // Blue (low)
+  [0.2, 0.8, 0.6, 1.0], // Teal
+  [0.4, 0.9, 0.4, 1.0], // Green
+  [0.9, 0.9, 0.2, 1.0], // Yellow
+  [1.0, 0.6, 0.2, 1.0], // Orange
+  [0.9, 0.2, 0.2, 1.0] // Red (high)
+]
+
+const defaultFormatValue = (v: number) => v.toFixed(1)
+
+// Cell lookup key. "\u0000" cannot appear in ordinary labels, so ("a-b","c") and
+// ("a","b-c") no longer collide the way a "-" separator did.
+const cellKey = (x: string, y: string) => `${x}\u0000${y}`
 
 export function HeatmapChart({
   data,
@@ -47,7 +64,8 @@ export function HeatmapChart({
   cellPadding = 2,
   minValue: minValueProp,
   maxValue: maxValueProp,
-  formatValue = (v) => v.toFixed(1)
+  formatValue = defaultFormatValue,
+  "aria-label": ariaLabel
 }: HeatmapChartProps) {
   // Extract unique labels from data if not provided
   const { xLabels, yLabels, dataMatrix, minValue, maxValue } = useMemo(() => {
@@ -59,9 +77,17 @@ export function HeatmapChart({
     data.forEach((cell) => {
       xSet.add(String(cell.x))
       ySet.add(String(cell.y))
+      // Non-finite values are treated as missing cells
+      if (!Number.isFinite(cell.value)) return
       if (cell.value < min) min = cell.value
       if (cell.value > max) max = cell.value
     })
+
+    // No finite data: fall back to a unit range so the legend stays finite
+    if (min > max) {
+      min = 0
+      max = 1
+    }
 
     const xLabelsArr = xLabelsProp || Array.from(xSet)
     const yLabelsArr = yLabelsProp || Array.from(ySet)
@@ -69,32 +95,33 @@ export function HeatmapChart({
     // Create matrix lookup
     const matrix = new Map<string, number>()
     data.forEach((cell) => {
-      matrix.set(`${cell.x}-${cell.y}`, cell.value)
+      if (!Number.isFinite(cell.value)) return
+      matrix.set(cellKey(String(cell.x), String(cell.y)), cell.value)
     })
+
+    const finiteOr = (v: number | undefined, fallback: number) =>
+      v !== undefined && Number.isFinite(v) ? v : fallback
 
     return {
       xLabels: xLabelsArr,
       yLabels: yLabelsArr,
       dataMatrix: matrix,
-      minValue: minValueProp ?? min,
-      maxValue: maxValueProp ?? max
+      minValue: finiteOr(minValueProp, min),
+      maxValue: finiteOr(maxValueProp, max)
     }
   }, [data, xLabelsProp, yLabelsProp, minValueProp, maxValueProp])
 
-  // Default color scale (blue to red via yellow)
-  const defaultColorScale: ColorTuple[] = colorScale || [
-    [0.2, 0.4, 0.8, 1.0], // Blue (low)
-    [0.2, 0.8, 0.6, 1.0], // Teal
-    [0.4, 0.9, 0.4, 1.0], // Green
-    [0.9, 0.9, 0.2, 1.0], // Yellow
-    [1.0, 0.6, 0.2, 1.0], // Orange
-    [0.9, 0.2, 0.2, 1.0] // Red (high)
-  ]
+  // Color scale (empty array → defaults)
+  const defaultColorScale: ColorTuple[] =
+    colorScale && colorScale.length > 0 ? colorScale : DEFAULT_HEATMAP_COLOR_SCALE
 
   // Get color for value
   const getColorForValue = useCallback(
     (value: number): ColorTuple => {
-      if (maxValue === minValue) return defaultColorScale[Math.floor(defaultColorScale.length / 2)]
+      if (defaultColorScale.length === 1) return defaultColorScale[0]
+      if (maxValue === minValue || !Number.isFinite(value)) {
+        return defaultColorScale[Math.floor(defaultColorScale.length / 2)]
+      }
 
       const percent = (value - minValue) / (maxValue - minValue)
       const colorIndex = percent * (defaultColorScale.length - 1)
@@ -145,8 +172,7 @@ export function HeatmapChart({
       // Draw cells
       yLabels.forEach((yLabel, yi) => {
         xLabels.forEach((xLabel, xi) => {
-          const key = `${xLabel}-${yLabel}`
-          const value = dataMatrix.get(key)
+          const value = dataMatrix.get(cellKey(xLabel, yLabel))
 
           if (value !== undefined) {
             const x = labelWidth + xi * cellWidth
@@ -274,6 +300,7 @@ export function HeatmapChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Heatmap chart"}
     />
   )
 }

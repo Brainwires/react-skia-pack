@@ -20,7 +20,7 @@ function App() {
   const [sliderValue, setSliderValue] = useState(50)
 
   return (
-    <SkiaProvider wasmPath="/canvaskit/">
+    <SkiaProvider wasmPath="/wasm/canvaskit/">
       <div>
         <h1>Vite + React + Skia</h1>
 

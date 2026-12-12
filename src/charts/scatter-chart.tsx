@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
 import {
   createLinearScale,
   scaleValue,
@@ -50,7 +51,11 @@ export interface ScatterChartProps {
   maxBubbleSize?: number
   formatXLabel?: (value: number) => string
   formatYLabel?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Scatter chart". */
+  "aria-label"?: string
 }
+
+const isFinitePoint = (p: ScatterChartDataPoint) => Number.isFinite(p.x) && Number.isFinite(p.y)
 
 const PADDING = { top: 20, right: 20, bottom: 45, left: 55 }
 
@@ -69,7 +74,8 @@ export function ScatterChart({
   minBubbleSize = 4,
   maxBubbleSize = 20,
   formatXLabel = formatAxisValue,
-  formatYLabel = formatAxisValue
+  formatYLabel = formatAxisValue,
+  "aria-label": ariaLabel
 }: ScatterChartProps) {
   // Process series with colors
   const processedSeries = useMemo(() => {
@@ -83,14 +89,17 @@ export function ScatterChart({
   const { xDomain, yDomain, sizeRange } = useMemo(() => {
     const allX: number[] = []
     const allY: number[] = []
-    const allSizes: number[] = []
+    let minSize = Infinity
+    let maxSize = -Infinity
 
     processedSeries.forEach((s) => {
       s.data.forEach((p) => {
+        if (!isFinitePoint(p)) return
         allX.push(p.x)
         allY.push(p.y)
-        if (p.size !== undefined) {
-          allSizes.push(p.size)
+        if (p.size !== undefined && Number.isFinite(p.size)) {
+          if (p.size < minSize) minSize = p.size
+          if (p.size > maxSize) maxSize = p.size
         }
       })
     })
@@ -98,9 +107,7 @@ export function ScatterChart({
     return {
       xDomain: calculateDomain(allX, 0.1) as [number, number],
       yDomain: calculateDomain(allY, 0.1) as [number, number],
-      sizeRange: allSizes.length > 0
-        ? [Math.min(...allSizes), Math.max(...allSizes)]
-        : [1, 1]
+      sizeRange: minSize <= maxSize ? [minSize, maxSize] : [1, 1]
     }
   }, [processedSeries])
 
@@ -109,24 +116,38 @@ export function ScatterChart({
     if (!showTrendLine) return []
 
     return processedSeries.map((s) => {
-      if (s.data.length < 2) return null
+      const points = s.data.filter(isFinitePoint)
+      if (points.length < 2) return null
 
-      // Simple linear regression
-      const n = s.data.length
-      let sumX = 0
-      let sumY = 0
-      let sumXY = 0
-      let sumXX = 0
+      // Simple linear regression (mean-centred for numerical stability)
+      const n = points.length
+      let meanX = 0
+      let meanY = 0
+      let minX = Infinity
+      let maxX = -Infinity
+      for (const p of points) {
+        meanX += p.x
+        meanY += p.y
+        if (p.x < minX) minX = p.x
+        if (p.x > maxX) maxX = p.x
+      }
+      // All x equal → vertical line, slope undefined: skip the trend line
+      if (minX === maxX) return null
+      meanX /= n
+      meanY /= n
 
-      s.data.forEach((p) => {
-        sumX += p.x
-        sumY += p.y
-        sumXY += p.x * p.y
-        sumXX += p.x * p.x
-      })
+      let sxy = 0
+      let sxx = 0
+      for (const p of points) {
+        const dx = p.x - meanX
+        sxy += dx * (p.y - meanY)
+        sxx += dx * dx
+      }
+      if (!(sxx > 0)) return null
 
-      const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX)
-      const intercept = (sumY - slope * sumX) / n
+      const slope = sxy / sxx
+      const intercept = meanY - slope * meanX
+      if (!Number.isFinite(slope) || !Number.isFinite(intercept)) return null
 
       return { slope, intercept, color: s.color }
     })
@@ -150,7 +171,7 @@ export function ScatterChart({
 
       // Size scale for bubble charts
       const sizeScale = (size: number | undefined) => {
-        if (size === undefined) return minBubbleSize
+        if (size === undefined || !Number.isFinite(size)) return minBubbleSize
         if (sizeRange[0] === sizeRange[1]) return (minBubbleSize + maxBubbleSize) / 2
         const t = (size - sizeRange[0]) / (sizeRange[1] - sizeRange[0])
         return minBubbleSize + t * (maxBubbleSize - minBubbleSize)
@@ -178,9 +199,10 @@ export function ScatterChart({
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
-          const path = new ck.Path()
-          path.moveTo(PADDING.left, y)
-          path.lineTo(PADDING.left + chartWidth, y)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(PADDING.left, y)
+          pathBuilder.lineTo(PADDING.left + chartWidth, y)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
@@ -188,9 +210,10 @@ export function ScatterChart({
         const xTicks = calculateTicks(xDomain[0], xDomain[1], 5)
         xTicks.forEach((tick) => {
           const x = scaleValue(xScale, tick)
-          const path = new ck.Path()
-          path.moveTo(x, PADDING.top)
-          path.lineTo(x, PADDING.top + chartHeight)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(x, PADDING.top)
+          pathBuilder.lineTo(x, PADDING.top + chartHeight)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
@@ -198,9 +221,10 @@ export function ScatterChart({
 
       // Draw axes
       if (showXAxis) {
-        const axisPath = new ck.Path()
-        axisPath.moveTo(PADDING.left, PADDING.top + chartHeight)
-        axisPath.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        const axisPathBuilder = new ck.PathBuilder()
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        const axisPath = axisPathBuilder.detachAndDelete()
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
@@ -232,9 +256,10 @@ export function ScatterChart({
       }
 
       if (showYAxis) {
-        const axisPath = new ck.Path()
-        axisPath.moveTo(PADDING.left, PADDING.top)
-        axisPath.lineTo(PADDING.left, PADDING.top + chartHeight)
+        const axisPathBuilder = new ck.PathBuilder()
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top)
+        axisPathBuilder.lineTo(PADDING.left, PADDING.top + chartHeight)
+        const axisPath = axisPathBuilder.detachAndDelete()
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
@@ -283,9 +308,10 @@ export function ScatterChart({
         const y1 = trend.slope * x1 + trend.intercept
         const y2 = trend.slope * x2 + trend.intercept
 
-        const path = new ck.Path()
-        path.moveTo(scaleValue(xScale, x1), scaleValue(yScale, y1))
-        path.lineTo(scaleValue(xScale, x2), scaleValue(yScale, y2))
+        const pathBuilder = new ck.PathBuilder()
+        pathBuilder.moveTo(scaleValue(xScale, x1), scaleValue(yScale, y1))
+        pathBuilder.lineTo(scaleValue(xScale, x2), scaleValue(yScale, y2))
+        const path = pathBuilder.detachAndDelete()
         canvas.drawPath(path, trendPaint)
         path.delete()
         trendPaint.delete()
@@ -297,6 +323,7 @@ export function ScatterChart({
         pointPaint.setAntiAlias(true)
 
         s.data.forEach((point) => {
+          if (!isFinitePoint(point)) return
           const x = scaleValue(xScale, point.x)
           const y = scaleValue(yScale, point.y)
           const size = sizeScale(point.size)
@@ -312,22 +339,24 @@ export function ScatterChart({
               )
               break
             case "triangle": {
-              const path = new ck.Path()
-              path.moveTo(x, y - size)
-              path.lineTo(x + size * 0.866, y + size / 2)
-              path.lineTo(x - size * 0.866, y + size / 2)
-              path.close()
+              const pathBuilder = new ck.PathBuilder()
+              pathBuilder.moveTo(x, y - size)
+              pathBuilder.lineTo(x + size * 0.866, y + size / 2)
+              pathBuilder.lineTo(x - size * 0.866, y + size / 2)
+              pathBuilder.close()
+              const path = pathBuilder.detachAndDelete()
               canvas.drawPath(path, pointPaint)
               path.delete()
               break
             }
             case "diamond": {
-              const path = new ck.Path()
-              path.moveTo(x, y - size)
-              path.lineTo(x + size, y)
-              path.lineTo(x, y + size)
-              path.lineTo(x - size, y)
-              path.close()
+              const pathBuilder = new ck.PathBuilder()
+              pathBuilder.moveTo(x, y - size)
+              pathBuilder.lineTo(x + size, y)
+              pathBuilder.lineTo(x, y + size)
+              pathBuilder.lineTo(x - size, y)
+              pathBuilder.close()
+              const path = pathBuilder.detachAndDelete()
               canvas.drawPath(path, pointPaint)
               path.delete()
               break
@@ -357,9 +386,9 @@ export function ScatterChart({
           const blob = ck.TextBlob.MakeFromText(s.name, font)
           if (blob) {
             canvas.drawTextBlob(blob, legendX + 12, legendY + 4, textPaint)
-            legendX += 20 + s.name.length * 6
             blob.delete()
           }
+          legendX += 20 + textWidth(ck, s.name, font, 6)
 
           dotPaint.delete()
         })
@@ -397,6 +426,7 @@ export function ScatterChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Scatter chart"}
     />
   )
 }

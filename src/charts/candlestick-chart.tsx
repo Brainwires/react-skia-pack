@@ -10,7 +10,7 @@ import {
   type ColorTuple
 } from "../utils/colors"
 import { drawLine } from "../primitives/shapes"
-import { drawText, createFont } from "../primitives/text"
+import { drawText, createFont, truncateText } from "../primitives/text"
 import { createLinearScale, scaleValue } from "../utils/scales"
 
 export interface CandlestickData {
@@ -34,7 +34,17 @@ export interface CandlestickChartProps {
   downColor?: ColorTuple
   candleWidth?: number
   padding?: { top?: number; right?: number; bottom?: number; left?: number }
+  /** Accessible label for the canvas. Defaults to "Candlestick chart". */
+  "aria-label"?: string
 }
+
+const DEFAULT_UP_COLOR: ColorTuple = [0.2, 0.8, 0.4, 1.0]
+const DEFAULT_DOWN_COLOR: ColorTuple = [1.0, 0.3, 0.3, 1.0]
+const DEFAULT_PADDING: NonNullable<CandlestickChartProps["padding"]> = {}
+
+/** A candle can only be drawn when all four prices are finite. */
+const isValidCandle = (d: CandlestickData) =>
+  Number.isFinite(d.open) && Number.isFinite(d.high) && Number.isFinite(d.low) && Number.isFinite(d.close)
 
 export function CandlestickChart({
   data,
@@ -44,10 +54,11 @@ export function CandlestickChart({
   showVolume = true,
   showGrid = true,
   showLabels = true,
-  upColor = [0.2, 0.8, 0.4, 1.0],
-  downColor = [1.0, 0.3, 0.3, 1.0],
+  upColor = DEFAULT_UP_COLOR,
+  downColor = DEFAULT_DOWN_COLOR,
   candleWidth: candleWidthProp,
-  padding = {}
+  padding = DEFAULT_PADDING,
+  "aria-label": ariaLabel
 }: CandlestickChartProps) {
   const { top = 20, right = 60, bottom = 40, left = 10 } = padding
 
@@ -68,15 +79,29 @@ export function CandlestickChart({
     let maxV = 0
 
     data.forEach((d) => {
-      if (d.low < minP) minP = d.low
-      if (d.high > maxP) maxP = d.high
-      if (d.volume && d.volume > maxV) maxV = d.volume
+      if (!isValidCandle(d)) return
+      const lo = Math.min(d.low, d.high, d.open, d.close)
+      const hi = Math.max(d.low, d.high, d.open, d.close)
+      if (lo < minP) minP = lo
+      if (hi > maxP) maxP = hi
+      if (d.volume && Number.isFinite(d.volume) && d.volume > maxV) maxV = d.volume
     })
 
-    // Add some padding to price range
-    const priceRange = maxP - minP
-    minP -= priceRange * 0.05
-    maxP += priceRange * 0.05
+    if (minP > maxP) {
+      // No valid candles
+      minP = 0
+      maxP = 100
+    } else if (minP === maxP) {
+      // Flat prices: expand around the value so grid lines/labels are distinct
+      const offset = minP === 0 ? 1 : Math.abs(minP) * 0.05
+      minP -= offset
+      maxP += offset
+    } else {
+      // Add some padding to price range
+      const priceRange = maxP - minP
+      minP -= priceRange * 0.05
+      maxP += priceRange * 0.05
+    }
 
     const volumeHeight = showVolume ? height * 0.2 : 0
     const priceHeight = height - top - bottom - volumeHeight
@@ -142,6 +167,7 @@ export function CandlestickChart({
 
       // Draw candles
       data.forEach((d, i) => {
+        if (!isValidCandle(d)) return
         const x = xScale(i)
         const isUp = d.close >= d.open
         const color = isUp ? upColor : downColor
@@ -179,7 +205,7 @@ export function CandlestickChart({
         bodyPaint.delete()
 
         // Draw volume bar
-        if (showVolume && d.volume) {
+        if (showVolume && d.volume && Number.isFinite(d.volume) && d.volume > 0) {
           const volY = scaleValue(volumeScale, d.volume)
           const volHeight = h - bottom - volY
 
@@ -212,11 +238,14 @@ export function CandlestickChart({
 
         // Draw date labels at bottom
         const dateInterval = Math.max(1, Math.floor(data.length / 6))
+        // Each label may use the horizontal space of the candles it stands for,
+        // minus a small gap; longer (e.g. localized) dates are ellipsized by measured width.
+        const maxLabelWidth = Math.max(0, dateInterval * candleSpacing - 6)
         data.forEach((d, i) => {
           if (i % dateInterval === 0 || i === data.length - 1) {
             const x = xScale(i)
             const label = typeof d.date === "string" ? d.date : new Date(d.date).toLocaleDateString()
-            const shortLabel = label.length > 6 ? label.slice(0, 6) : label
+            const shortLabel = truncateText(ck, label, labelFont, maxLabelWidth)
             drawText(canvas, ck, shortLabel, x, h - bottom + 15, labelFont, labelPaint, "center")
           }
         })
@@ -243,6 +272,7 @@ export function CandlestickChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Candlestick chart"}
     />
   )
 }

@@ -38,7 +38,22 @@ export interface TreemapChartProps {
   padding?: number
   borderRadius?: number
   formatValue?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Treemap chart". */
+  "aria-label"?: string
 }
+
+const DEFAULT_TREEMAP_COLORS: ColorTuple[] = [
+  [0.2, 0.6, 1.0, 1.0], // Blue
+  [0.4, 0.8, 0.4, 1.0], // Green
+  [1.0, 0.6, 0.2, 1.0], // Orange
+  [0.8, 0.3, 0.6, 1.0], // Pink
+  [0.6, 0.4, 1.0, 1.0], // Purple
+  [0.2, 0.8, 0.8, 1.0], // Cyan
+  [1.0, 0.8, 0.2, 1.0], // Yellow
+  [1.0, 0.4, 0.4, 1.0] // Red
+]
+
+const defaultFormatValue = (v: number) => v.toLocaleString()
 
 // Squarify treemap layout algorithm
 function squarify(
@@ -49,12 +64,14 @@ function squarify(
   height: number,
   defaultColors: ColorTuple[]
 ): LayoutRect[] {
-  if (nodes.length === 0 || width <= 0 || height <= 0) return []
+  if (nodes.length === 0 || !(width > 0) || !(height > 0)) return []
 
-  const total = nodes.reduce((sum, n) => sum + n.value, 0)
-  if (total === 0) return []
+  // Only positive, finite values can occupy area; zero/negative/NaN nodes are skipped.
+  const validNodes = nodes.filter((n) => Number.isFinite(n.value) && n.value > 0)
+  const total = validNodes.reduce((sum, n) => sum + n.value, 0)
+  if (!(total > 0) || !Number.isFinite(total)) return []
 
-  const sortedNodes = [...nodes].sort((a, b) => b.value - a.value)
+  const sortedNodes = validNodes.sort((a, b) => b.value - a.value)
   const rects: LayoutRect[] = []
 
   let currentX = x
@@ -64,7 +81,6 @@ function squarify(
   let remainingTotal = total
 
   let row: TreemapNode[] = []
-  let rowTotal = 0
 
   const getWorstAspectRatio = (row: TreemapNode[], rowLength: number, areaTotal: number): number => {
     if (row.length === 0 || areaTotal === 0) return Infinity
@@ -88,11 +104,14 @@ function squarify(
     if (row.length === 0) return
 
     const rowAreaTotal = row.reduce((sum, n) => sum + n.value, 0)
+    if (!(rowAreaTotal > 0)) return
     const isWider = remainingWidth >= remainingHeight
+    // Fraction of the remaining area this row takes (guarded against float drift)
+    const rowFraction = remainingTotal > 0 ? Math.min(1, rowAreaTotal / remainingTotal) : 1
 
     if (isWider) {
       // Layout horizontally
-      const rowWidth = (rowAreaTotal / remainingTotal) * remainingWidth
+      const rowWidth = rowFraction * remainingWidth
       let nodeY = currentY
 
       row.forEach((n, i) => {
@@ -112,7 +131,7 @@ function squarify(
       remainingWidth -= rowWidth
     } else {
       // Layout vertically
-      const rowHeight = (rowAreaTotal / remainingTotal) * remainingHeight
+      const rowHeight = rowFraction * remainingHeight
       let nodeX = currentX
 
       row.forEach((n, i) => {
@@ -147,12 +166,10 @@ function squarify(
 
     if (row.length === 0 || newWorst <= currentWorst) {
       row.push(node)
-      rowTotal += node.value
     } else {
       layoutRow(row, colorOffset)
       colorOffset += row.length
       row = [node]
-      rowTotal = node.value
     }
   })
 
@@ -172,22 +189,10 @@ export function TreemapChart({
   showValues = true,
   padding = 2,
   borderRadius = 4,
-  formatValue = (v) => v.toLocaleString()
+  formatValue = defaultFormatValue,
+  "aria-label": ariaLabel
 }: TreemapChartProps) {
-  // Default colors
-  const defaultColors: ColorTuple[] = useMemo(
-    () => [
-      [0.2, 0.6, 1.0, 1.0], // Blue
-      [0.4, 0.8, 0.4, 1.0], // Green
-      [1.0, 0.6, 0.2, 1.0], // Orange
-      [0.8, 0.3, 0.6, 1.0], // Pink
-      [0.6, 0.4, 1.0, 1.0], // Purple
-      [0.2, 0.8, 0.8, 1.0], // Cyan
-      [1.0, 0.8, 0.2, 1.0], // Yellow
-      [1.0, 0.4, 0.4, 1.0] // Red
-    ],
-    []
-  )
+  const defaultColors = DEFAULT_TREEMAP_COLORS
 
   // Calculate layout
   const layout = useMemo(() => {
@@ -220,7 +225,8 @@ export function TreemapChart({
         const rectWidth = rect.width - padding
         const rectHeight = rect.height - padding
 
-        if (rectWidth <= 0 || rectHeight <= 0) return
+        // NaN-safe: skip anything that is not a strictly positive size
+        if (!(rectWidth > 0) || !(rectHeight > 0)) return
 
         // Draw rectangle
         const paint = new ck.Paint()
@@ -298,6 +304,7 @@ export function TreemapChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Treemap chart"}
     />
   )
 }

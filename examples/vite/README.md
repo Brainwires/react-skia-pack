@@ -35,7 +35,8 @@ npm run preview
 
 ### 1. WASM File Serving
 
-WASM files are automatically copied to `public/canvaskit/` during postinstall.
+WASM files are copied to `public/wasm/canvaskit/` by the `postinstall` script (`react-skia-pack copy-wasm`).
+`SkiaProvider` loads them from `/wasm/canvaskit/` by default.
 
 Vite serves files from `public/` automatically.
 

@@ -68,7 +68,8 @@ All examples use the same package:
 npm install @brainwires/react-skia-pack
 ```
 
-WASM files are automatically copied during `postinstall`.
+Each example's `postinstall` script runs `react-skia-pack copy-wasm`, which copies the CanvasKit WASM
+files into `public/wasm/canvaskit/` (served at `/wasm/canvaskit/`, the default `wasmPath`).
 
 ## Quick Comparison
 
@@ -87,7 +88,7 @@ import { SkiaProvider } from "@brainwires/react-skia-pack"
 
 function App() {
   return (
-    <SkiaProvider wasmPath="/canvaskit/">
+    <SkiaProvider wasmPath="/wasm/canvaskit/">
       {/* Your components */}
     </SkiaProvider>
   )

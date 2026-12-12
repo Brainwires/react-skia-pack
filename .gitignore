@@ -38,7 +38,3 @@ lerna-debug.log*
 tmp/
 temp/
 *.tmp
-
-# WASM files (installed via postinstall)
-public/canvaskit/*.wasm
-public/canvaskit/*.js

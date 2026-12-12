@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
 import {
   createLinearScale,
   scaleValue,
@@ -43,6 +44,8 @@ export interface AreaChartProps {
   xAxisLabels?: string[]
   formatXLabel?: (value: number | string) => string
   formatYLabel?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Area chart". */
+  "aria-label"?: string
 }
 
 const PADDING = { top: 20, right: 20, bottom: 40, left: 50 }
@@ -59,7 +62,8 @@ export function AreaChart({
   gradient = true,
   xAxisLabels,
   formatXLabel = String,
-  formatYLabel = formatAxisValue
+  formatYLabel = formatAxisValue,
+  "aria-label": ariaLabel
 }: AreaChartProps) {
   // Process series with colors
   const processedSeries = useMemo(() => {
@@ -79,34 +83,42 @@ export function AreaChart({
       }
     }
 
-    // Get all x values
-    const allX = processedSeries.flatMap((s) =>
-      s.data.map((d) => (typeof d.x === "number" ? d.x : 0))
-    )
-    const minX = Math.min(...allX)
-    const maxX = Math.max(...allX)
-
-    // Calculate stacked data and y domain
-    const numPoints = processedSeries[0]?.data.length || 0
-    const stacked: number[][] = []
-
-    if (processedSeries.length > 0) {
-      for (let i = 0; i < numPoints; i++) {
-        const values: number[] = []
-        let cumulative = 0
-        for (const s of processedSeries) {
-          const value = s.data[i]?.y || 0
-          cumulative += value
-          values.push(cumulative)
-        }
-        stacked.push(values)
+    // Get all x values (numeric, finite only; string x values are positioned by index)
+    let minX = Infinity
+    let maxX = -Infinity
+    for (const s of processedSeries) {
+      for (const d of s.data) {
+        const x = typeof d.x === "number" ? d.x : 0
+        if (!Number.isFinite(x)) continue
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
       }
+    }
+    if (minX > maxX) {
+      // No usable x values (all series empty)
+      minX = 0
+      maxX = 1
+    }
+
+    // Calculate stacked data (cumulative sums per point index)
+    const numPoints = processedSeries[0]?.data.length || 0
+    const cumulativeRows: number[][] = []
+
+    for (let i = 0; i < numPoints; i++) {
+      const values: number[] = []
+      let cumulative = 0
+      for (const s of processedSeries) {
+        const value = s.data[i]?.y
+        cumulative += Number.isFinite(value) ? (value as number) : 0
+        values.push(cumulative)
+      }
+      cumulativeRows.push(values)
     }
 
     let allY: number[]
-    if (stacked && stacked.length > 0) {
+    if (stacked && cumulativeRows.length > 0) {
       // For stacked, use cumulative values
-      allY = stacked.flatMap((row) => row)
+      allY = cumulativeRows.flatMap((row) => row)
     } else {
       allY = processedSeries.flatMap((s) => s.data.map((d) => d.y))
     }
@@ -116,7 +128,7 @@ export function AreaChart({
     return {
       xDomain: [minX, maxX] as [number, number],
       yDomain: [Math.min(0, yMin), yMax] as [number, number],
-      stackedData: stacked
+      stackedData: cumulativeRows
     }
   }, [processedSeries, stacked])
 
@@ -132,7 +144,7 @@ export function AreaChart({
       const chartHeight = h - PADDING.top - PADDING.bottom
       const legendHeight = showLegend ? 20 : 0
 
-      if (processedSeries.length === 0) return
+      const hasData = processedSeries.some((s) => s.data.length > 0)
 
       // Create scales
       const xScale = createLinearScale(xDomain, [
@@ -166,22 +178,24 @@ export function AreaChart({
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
-          const path = new ck.Path()
-          path.moveTo(PADDING.left, y)
-          path.lineTo(PADDING.left + chartWidth, y)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(PADDING.left, y)
+          pathBuilder.lineTo(PADDING.left + chartWidth, y)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
       }
 
       // Draw axes
-      const axisPath = new ck.Path()
-      axisPath.moveTo(PADDING.left, PADDING.top)
-      axisPath.lineTo(PADDING.left, PADDING.top + chartHeight - legendHeight)
-      axisPath.lineTo(
+      const axisPathBuilder = new ck.PathBuilder()
+      axisPathBuilder.moveTo(PADDING.left, PADDING.top)
+      axisPathBuilder.lineTo(PADDING.left, PADDING.top + chartHeight - legendHeight)
+      axisPathBuilder.lineTo(
         PADDING.left + chartWidth,
         PADDING.top + chartHeight - legendHeight
       )
+      const axisPath = axisPathBuilder.detachAndDelete()
       canvas.drawPath(axisPath, axisPaint)
       axisPath.delete()
 
@@ -202,13 +216,14 @@ export function AreaChart({
 
       // X-axis labels
       const numPoints = processedSeries[0]?.data.length || 0
+      const pointX = (dataPoint: AreaChartDataPoint, i: number, count: number) =>
+        typeof dataPoint.x === "number" && Number.isFinite(dataPoint.x)
+          ? scaleValue(xScale, dataPoint.x)
+          : PADDING.left + (count > 1 ? i / (count - 1) : 0.5) * chartWidth
       const labelStep = Math.max(1, Math.floor(numPoints / 6))
       for (let i = 0; i < numPoints; i += labelStep) {
         const dataPoint = processedSeries[0].data[i]
-        const x =
-          typeof dataPoint.x === "number"
-            ? scaleValue(xScale, dataPoint.x)
-            : PADDING.left + (i / (numPoints - 1 || 1)) * chartWidth
+        const x = pointX(dataPoint, i, numPoints)
 
         const label = xAxisLabels?.[i] || formatXLabel(dataPoint.x)
         const blob = ck.TextBlob.MakeFromText(label, font)
@@ -226,25 +241,21 @@ export function AreaChart({
       // Draw areas (in reverse order so first series is on top)
       const baselineY = scaleValue(yScale, 0)
 
-      for (let seriesIdx = processedSeries.length - 1; seriesIdx >= 0; seriesIdx--) {
+      for (let seriesIdx = hasData ? processedSeries.length - 1 : -1; seriesIdx >= 0; seriesIdx--) {
         const s = processedSeries[seriesIdx]
-        const areaPath = new ck.Path()
-
         // Get points
         const points: { x: number; y: number }[] = []
         for (let i = 0; i < s.data.length; i++) {
           const dataPoint = s.data[i]
-          const x =
-            typeof dataPoint.x === "number"
-              ? scaleValue(xScale, dataPoint.x)
-              : PADDING.left + (i / (s.data.length - 1 || 1)) * chartWidth
+          const x = pointX(dataPoint, i, s.data.length)
 
           let y: number
           if (stacked && stackedData.length > 0) {
             const stackValue = stackedData[i]?.[seriesIdx] || 0
             y = scaleValue(yScale, stackValue)
           } else {
-            y = scaleValue(yScale, dataPoint.y)
+            // Non-finite values are drawn at the baseline rather than poisoning the path
+            y = scaleValue(yScale, Number.isFinite(dataPoint.y) ? dataPoint.y : 0)
           }
 
           points.push({ x, y })
@@ -257,10 +268,7 @@ export function AreaChart({
         if (stacked && seriesIdx > 0) {
           for (let i = 0; i < s.data.length; i++) {
             const dataPoint = s.data[i]
-            const x =
-              typeof dataPoint.x === "number"
-                ? scaleValue(xScale, dataPoint.x)
-                : PADDING.left + (i / (s.data.length - 1 || 1)) * chartWidth
+            const x = pointX(dataPoint, i, s.data.length)
 
             const prevStackValue = stackedData[i]?.[seriesIdx - 1] || 0
             const y = scaleValue(yScale, prevStackValue)
@@ -269,31 +277,38 @@ export function AreaChart({
         }
 
         // Build area path
-        areaPath.moveTo(points[0].x, stacked && seriesIdx > 0 ? baselinePoints[0].y : baselineY)
+        const areaPathBuilder = new ck.PathBuilder()
+        areaPathBuilder.moveTo(points[0].x, stacked && seriesIdx > 0 ? baselinePoints[0].y : baselineY)
 
         // Draw top line
         for (const point of points) {
-          areaPath.lineTo(point.x, point.y)
+          areaPathBuilder.lineTo(point.x, point.y)
         }
 
         // Draw bottom line (reverse direction)
         if (stacked && seriesIdx > 0) {
           for (let i = baselinePoints.length - 1; i >= 0; i--) {
-            areaPath.lineTo(baselinePoints[i].x, baselinePoints[i].y)
+            areaPathBuilder.lineTo(baselinePoints[i].x, baselinePoints[i].y)
           }
         } else {
-          areaPath.lineTo(points[points.length - 1].x, baselineY)
-          areaPath.lineTo(points[0].x, baselineY)
+          areaPathBuilder.lineTo(points[points.length - 1].x, baselineY)
+          areaPathBuilder.lineTo(points[0].x, baselineY)
         }
 
-        areaPath.close()
+        areaPathBuilder.close()
+        const areaPath = areaPathBuilder.detachAndDelete()
 
         // Draw area with gradient or solid fill
         if (gradient) {
-          const topY = Math.min(...points.map((p) => p.y))
-          const bottomY = stacked && seriesIdx > 0
-            ? Math.max(...baselinePoints.map((p) => p.y))
-            : baselineY
+          let topY = Infinity
+          for (const p of points) if (p.y < topY) topY = p.y
+          let bottomY = baselineY
+          if (stacked && seriesIdx > 0) {
+            bottomY = -Infinity
+            for (const p of baselinePoints) if (p.y > bottomY) bottomY = p.y
+          }
+          // A zero-height gradient is degenerate (CanvasKit may return null)
+          if (!(bottomY - topY >= 1)) bottomY = topY + 1
 
           const shader = ck.Shader.MakeLinearGradient(
             [PADDING.left, topY],
@@ -304,14 +319,15 @@ export function AreaChart({
           )
 
           const gradientPaint = new ck.Paint()
-          gradientPaint.setShader(shader)
+          if (shader) gradientPaint.setShader(shader)
+          else gradientPaint.setColor(createColor(ck, withAlpha(s.color, 0.4)))
           gradientPaint.setStyle(ck.PaintStyle.Fill)
           gradientPaint.setAntiAlias(true)
 
           canvas.drawPath(areaPath, gradientPaint)
 
           gradientPaint.delete()
-          shader.delete()
+          shader?.delete()
         } else {
           const areaPaint = new ck.Paint()
           areaPaint.setColor(createColor(ck, withAlpha(s.color, 0.4)))
@@ -331,11 +347,12 @@ export function AreaChart({
         linePaint.setStyle(ck.PaintStyle.Stroke)
         linePaint.setAntiAlias(true)
 
-        const linePath = new ck.Path()
-        linePath.moveTo(points[0].x, points[0].y)
+        const linePathBuilder = new ck.PathBuilder()
+        linePathBuilder.moveTo(points[0].x, points[0].y)
         for (let i = 1; i < points.length; i++) {
-          linePath.lineTo(points[i].x, points[i].y)
+          linePathBuilder.lineTo(points[i].x, points[i].y)
         }
+        const linePath = linePathBuilder.detachAndDelete()
         canvas.drawPath(linePath, linePaint)
         linePath.delete()
         linePaint.delete()
@@ -371,9 +388,9 @@ export function AreaChart({
           const blob = ck.TextBlob.MakeFromText(s.name, font)
           if (blob) {
             canvas.drawTextBlob(blob, legendX + 12, legendY + 4, textPaint)
-            legendX += 20 + s.name.length * 6
             blob.delete()
           }
+          legendX += 20 + textWidth(ck, s.name, font, 6)
 
           dotPaint.delete()
         })
@@ -407,6 +424,7 @@ export function AreaChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Area chart"}
     />
   )
 }

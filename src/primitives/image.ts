@@ -8,18 +8,50 @@ import type { Bounds } from "../utils/geometry"
 
 // Image cache to avoid reloading
 const imageCache = new Map<string, SkiaImage>()
+// In-flight cached loads, so concurrent loadImage() calls for the same URL
+// share one fetch/decode instead of decoding twice and leaking one image.
+const inflightLoads = new Map<string, Promise<SkiaImage | null>>()
 
-// Load an image from a URL
+/**
+ * Load an image from a URL.
+ *
+ * Ownership:
+ * - `useCache = true` (default): the returned image is SHARED and owned by the
+ *   module cache. Do not call `.delete()` on it yourself; release it with
+ *   `removeFromCache(url)` / `clearImageCache()`. After either of those, any
+ *   previously returned reference for that URL is invalid and must not be drawn.
+ *   Concurrent calls for the same URL resolve to the same image.
+ * - `useCache = false`: every call fetches and decodes a fresh image that the
+ *   caller owns and must `.delete()`.
+ */
 export async function loadImage(
   ck: CanvasKit,
   url: string,
   useCache: boolean = true
 ): Promise<SkiaImage | null> {
-  // Check cache first
-  if (useCache && imageCache.has(url)) {
-    return imageCache.get(url) || null
-  }
+  if (!useCache) return fetchAndDecode(ck, url)
 
+  const cached = imageCache.get(url)
+  if (cached) return cached
+
+  const pending = inflightLoads.get(url)
+  if (pending) return pending
+
+  const load = fetchAndDecode(ck, url)
+    .then((image) => {
+      // Only cache if this load is still the current one (not cancelled by
+      // clearImageCache/removeFromCache while in flight).
+      if (inflightLoads.get(url) === load) {
+        inflightLoads.delete(url)
+        if (image) imageCache.set(url, image)
+      }
+      return image
+    })
+  inflightLoads.set(url, load)
+  return load
+}
+
+async function fetchAndDecode(ck: CanvasKit, url: string): Promise<SkiaImage | null> {
   try {
     const response = await fetch(url)
     if (!response.ok) {
@@ -28,13 +60,7 @@ export async function loadImage(
     }
 
     const arrayBuffer = await response.arrayBuffer()
-    const image = ck.MakeImageFromEncoded(new Uint8Array(arrayBuffer))
-
-    if (image && useCache) {
-      imageCache.set(url, image)
-    }
-
-    return image
+    return ck.MakeImageFromEncoded(new Uint8Array(arrayBuffer))
   } catch (error) {
     console.error(`Error loading image: ${url}`, error)
     return null
@@ -94,6 +120,7 @@ export function drawImageFit(
   const imgWidth = image.width()
   const imgHeight = image.height()
   const { x, y, width, height } = bounds
+  if (imgWidth <= 0 || imgHeight <= 0) return
 
   let scale = 1
   let offsetX = 0
@@ -123,7 +150,7 @@ export function drawImageFit(
       // Clip to bounds
       canvas.save()
       canvas.clipRect(ck.LTRBRect(x, y, x + width, y + height), ck.ClipOp.Intersect, true)
-      canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint)
+      canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint ?? null)
       canvas.restore()
       return
     }
@@ -142,7 +169,7 @@ export function drawImageFit(
     }
   }
 
-  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint)
+  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint ?? null)
 }
 
 // Draw a portion of an image (sprite sheet style)
@@ -162,7 +189,7 @@ export function drawImageRect(
 ): void {
   const srcRect = ck.LTRBRect(srcX, srcY, srcX + srcWidth, srcY + srcHeight)
   const dstRect = ck.LTRBRect(dstX, dstY, dstX + dstWidth, dstY + dstHeight)
-  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint)
+  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint ?? null)
 }
 
 // Draw an image with rotation
@@ -203,7 +230,7 @@ export function drawImageScaled(
   const height = image.height()
   const srcRect = ck.LTRBRect(0, 0, width, height)
   const dstRect = ck.LTRBRect(x, y, x + width * scaleX, y + height * scaleY)
-  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint)
+  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint ?? null)
 }
 
 // Draw a circular image (avatar style)
@@ -219,13 +246,17 @@ export function drawCircularImage(
   canvas.save()
 
   // Create circular clip
-  const clipPath = new ck.Path()
-  clipPath.addCircle(cx, cy, radius, false)
+  const clipPath = new ck.PathBuilder().addCircle(cx, cy, radius, false).detachAndDelete()
   canvas.clipPath(clipPath, ck.ClipOp.Intersect, true)
 
   // Draw image centered and scaled to cover the circle
   const imgWidth = image.width()
   const imgHeight = image.height()
+  if (imgWidth <= 0 || imgHeight <= 0) {
+    canvas.restore()
+    clipPath.delete()
+    return
+  }
   const scale = Math.max(radius * 2 / imgWidth, radius * 2 / imgHeight)
   const scaledWidth = imgWidth * scale
   const scaledHeight = imgHeight * scale
@@ -234,7 +265,7 @@ export function drawCircularImage(
 
   const srcRect = ck.LTRBRect(0, 0, imgWidth, imgHeight)
   const dstRect = ck.LTRBRect(offsetX, offsetY, offsetX + scaledWidth, offsetY + scaledHeight)
-  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint)
+  canvas.drawImageRectOptions(image, srcRect, dstRect, ck.FilterMode.Linear, ck.MipmapMode.Linear, paint ?? null)
 
   canvas.restore()
   clipPath.delete()
@@ -281,6 +312,8 @@ export function drawTiledImage(
 ): void {
   const imgWidth = image.width()
   const imgHeight = image.height()
+  // A zero-sized image would never advance the loop below.
+  if (!(imgWidth > 0) || !(imgHeight > 0)) return
 
   canvas.save()
   canvas.clipRect(ck.LTRBRect(x, y, x + width, y + height), ck.ClipOp.Intersect, true)
@@ -294,16 +327,26 @@ export function drawTiledImage(
   canvas.restore()
 }
 
-// Clear image cache
+/**
+ * Delete every cached image and empty the cache. Any image previously returned
+ * by `loadImage(..., true)` becomes invalid: stop drawing it (and drop your
+ * references) before calling this. Loads still in flight are not cached when
+ * they finish; their callers still receive the image (and then own it).
+ */
 export function clearImageCache(): void {
   for (const image of imageCache.values()) {
     image.delete()
   }
   imageCache.clear()
+  inflightLoads.clear()
 }
 
-// Remove a specific image from cache
+/**
+ * Delete one cached image. Any reference previously returned by
+ * `loadImage(url, true)` becomes invalid.
+ */
 export function removeFromCache(url: string): void {
+  inflightLoads.delete(url)
   const image = imageCache.get(url)
   if (image) {
     image.delete()

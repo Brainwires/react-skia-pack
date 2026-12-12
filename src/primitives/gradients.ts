@@ -244,6 +244,10 @@ export function createEvenGradient(
   y1: number,
   colors: ColorTuple[]
 ): Shader {
+  // A single color has no span to distribute over; repeat it as a solid two-stop gradient.
+  if (colors.length === 1) {
+    return createLinearGradient(ck, x0, y0, x1, y1, [colors[0], colors[0]], [0, 1])
+  }
   const positions = colors.map((_, i) => i / (colors.length - 1))
   return createLinearGradient(ck, x0, y0, x1, y1, colors, positions)
 }

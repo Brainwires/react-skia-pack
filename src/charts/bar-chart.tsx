@@ -7,7 +7,6 @@ import {
   createLinearScale,
   scaleValue,
   calculateTicks,
-  calculateDomain,
   formatAxisValue
 } from "../utils/scales"
 import {
@@ -34,6 +33,8 @@ export interface BarChartProps {
   showValues?: boolean
   barPadding?: number
   formatValue?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Bar chart". */
+  "aria-label"?: string
 }
 
 const DEFAULT_PADDING = { top: 20, right: 50, bottom: 70, left: 60 }
@@ -48,7 +49,8 @@ export function BarChart({
   showGrid = true,
   showValues = true,
   barPadding = 0.2,
-  formatValue = formatAxisValue
+  formatValue = formatAxisValue,
+  "aria-label": ariaLabel
 }: BarChartProps) {
   // Add colors to data
   const processedData = useMemo(() => {
@@ -60,10 +62,20 @@ export function BarChart({
 
   // Calculate value domain
   const valueDomain = useMemo(() => {
-    const values = processedData.map((d) => d.value)
-    const [min, max] = calculateDomain(values, 0.1)
-    // Always start from 0 for bar charts
-    return [Math.min(0, min), max] as [number, number]
+    // Bars grow from zero, so the domain always contains 0 on both sides:
+    // [min(0, dataMin), max(0, dataMax)], padded 10% on the non-zero side(s).
+    let lo = 0
+    let hi = 0
+    for (const d of processedData) {
+      if (!Number.isFinite(d.value)) continue
+      if (d.value < lo) lo = d.value
+      if (d.value > hi) hi = d.value
+    }
+    if (lo === hi) return [0, 1] as [number, number] // no data, or all zeros
+    const pad = (hi - lo) * 0.1
+    if (hi > 0) hi += pad
+    if (lo < 0) lo -= pad
+    return [lo, hi] as [number, number]
   }, [processedData])
 
   const draw = useCallback(
@@ -135,28 +147,30 @@ export function BarChart({
         const ticks = calculateTicks(valueDomain[0], valueDomain[1], 5)
         ticks.forEach((tick) => {
           const pos = scaleValue(valueScale, tick)
-          const path = new ck.Path()
+          const pathBuilder = new ck.PathBuilder()
           if (horizontal) {
-            path.moveTo(pos, PADDING.top)
-            path.lineTo(pos, PADDING.top + chartHeight)
+            pathBuilder.moveTo(pos, PADDING.top)
+            pathBuilder.lineTo(pos, PADDING.top + chartHeight)
           } else {
-            path.moveTo(PADDING.left, pos)
-            path.lineTo(PADDING.left + chartWidth, pos)
+            pathBuilder.moveTo(PADDING.left, pos)
+            pathBuilder.lineTo(PADDING.left + chartWidth, pos)
           }
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
       }
 
       // Draw axis
-      const axisPath = new ck.Path()
+      const axisPathBuilder = new ck.PathBuilder()
       if (horizontal) {
-        axisPath.moveTo(PADDING.left, PADDING.top + chartHeight)
-        axisPath.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
       } else {
-        axisPath.moveTo(PADDING.left, PADDING.top)
-        axisPath.lineTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top)
+        axisPathBuilder.lineTo(PADDING.left, PADDING.top + chartHeight)
       }
+      const axisPath = axisPathBuilder.detachAndDelete()
       canvas.drawPath(axisPath, axisPaint)
       axisPath.delete()
 
@@ -180,29 +194,48 @@ export function BarChart({
       // Draw bars and category labels
       const zeroPos = scaleValue(valueScale, 0)
 
+      // Zero baseline when the domain extends below zero (the axis already marks it otherwise)
+      if (valueDomain[0] < 0) {
+        const baselineBuilder = new ck.PathBuilder()
+        if (horizontal) {
+          baselineBuilder.moveTo(zeroPos, PADDING.top)
+          baselineBuilder.lineTo(zeroPos, PADDING.top + chartHeight)
+        } else {
+          baselineBuilder.moveTo(PADDING.left, zeroPos)
+          baselineBuilder.lineTo(PADDING.left + chartWidth, zeroPos)
+        }
+        const baselinePath = baselineBuilder.detachAndDelete()
+        canvas.drawPath(baselinePath, axisPaint)
+        baselinePath.delete()
+      }
+
       processedData.forEach((item, i) => {
         const barPaint = new ck.Paint()
         barPaint.setColor(createColor(ck, item.color))
         barPaint.setStyle(ck.PaintStyle.Fill)
         barPaint.setAntiAlias(true)
 
-        const valuePos = scaleValue(valueScale, item.value)
+        // Non-finite values get no bar and no value label (category label still shown)
+        const hasValue = Number.isFinite(item.value)
+        const valuePos = hasValue ? scaleValue(valueScale, item.value) : zeroPos
         const barStart = (barGap / 2) + i * (barThickness + barGap)
 
-        let rect: Float32Array
-        if (horizontal) {
-          const y = PADDING.top + barStart
-          const left = Math.min(zeroPos, valuePos)
-          const right = Math.max(zeroPos, valuePos)
-          rect = ck.LTRBRect(left, y, right, y + barThickness)
-        } else {
-          const x = PADDING.left + barStart
-          const top = Math.min(zeroPos, valuePos)
-          const bottom = Math.max(zeroPos, valuePos)
-          rect = ck.LTRBRect(x, top, x + barThickness, bottom)
-        }
+        if (hasValue) {
+          let rect: Float32Array
+          if (horizontal) {
+            const y = PADDING.top + barStart
+            const left = Math.min(zeroPos, valuePos)
+            const right = Math.max(zeroPos, valuePos)
+            rect = ck.LTRBRect(left, y, right, y + barThickness)
+          } else {
+            const x = PADDING.left + barStart
+            const top = Math.min(zeroPos, valuePos)
+            const bottom = Math.max(zeroPos, valuePos)
+            rect = ck.LTRBRect(x, top, x + barThickness, bottom)
+          }
 
-        canvas.drawRect(rect, barPaint)
+          canvas.drawRect(rect, barPaint)
+        }
 
         // Draw category label
         const labelBlob = ck.TextBlob.MakeFromText(item.label, font)
@@ -228,7 +261,7 @@ export function BarChart({
         }
 
         // Draw value on bar
-        if (showValues) {
+        if (showValues && hasValue) {
           const valueLabel = formatValue(item.value)
           const valueBlob = ck.TextBlob.MakeFromText(valueLabel, font)
           if (valueBlob) {
@@ -287,6 +320,7 @@ export function BarChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Bar chart"}
     />
   )
 }

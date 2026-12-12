@@ -77,16 +77,17 @@ export default function ChartPage() {
 
 ### 3. WASM File Serving
 
-Copy WASM files to your public directory:
+The `postinstall` script copies the WASM files into `public/wasm/canvaskit/`:
 
 ```bash
-cp -r node_modules/@brainwires/react-skia-pack/public/canvaskit public/wasm/
+npx react-skia-pack copy-wasm
 ```
 
-Or configure a custom path:
+`SkiaProvider` loads them from `/wasm/canvaskit/` by default. To serve them elsewhere, copy to another
+directory (`npx react-skia-pack copy-wasm public/static/canvaskit`) and set a matching path:
 
 ```tsx
-<SkiaProvider wasmPath="/canvaskit/">
+<SkiaProvider wasmPath="/static/canvaskit/">
 ```
 
 ## Learn More

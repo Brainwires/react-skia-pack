@@ -1,6 +1,6 @@
 {
   "name": "@brainwires/react-skia-pack",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "description": "React components for Skia-based charts, widgets, and visualizations using CanvasKit WASM",
   "keywords": [
     "react",
@@ -17,57 +17,94 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/brainwires/react-skia-pack.git"
+    "url": "git+https://github.com/brainwires/react-skia-pack.git"
   },
   "homepage": "https://github.com/brainwires/react-skia-pack#readme",
   "bugs": {
     "url": "https://github.com/brainwires/react-skia-pack/issues"
   },
+  "type": "commonjs",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     },
     "./charts": {
-      "types": "./dist/charts/index.d.ts",
-      "import": "./dist/charts/index.mjs",
-      "require": "./dist/charts/index.js"
+      "import": {
+        "types": "./dist/charts/index.d.mts",
+        "default": "./dist/charts/index.mjs"
+      },
+      "require": {
+        "types": "./dist/charts/index.d.ts",
+        "default": "./dist/charts/index.js"
+      }
     },
     "./widgets": {
-      "types": "./dist/widgets/index.d.ts",
-      "import": "./dist/widgets/index.mjs",
-      "require": "./dist/widgets/index.js"
+      "import": {
+        "types": "./dist/widgets/index.d.mts",
+        "default": "./dist/widgets/index.mjs"
+      },
+      "require": {
+        "types": "./dist/widgets/index.d.ts",
+        "default": "./dist/widgets/index.js"
+      }
     },
     "./primitives": {
-      "types": "./dist/primitives/index.d.ts",
-      "import": "./dist/primitives/index.mjs",
-      "require": "./dist/primitives/index.js"
+      "import": {
+        "types": "./dist/primitives/index.d.mts",
+        "default": "./dist/primitives/index.mjs"
+      },
+      "require": {
+        "types": "./dist/primitives/index.d.ts",
+        "default": "./dist/primitives/index.js"
+      }
     },
     "./utils": {
-      "types": "./dist/utils/index.d.ts",
-      "import": "./dist/utils/index.mjs",
-      "require": "./dist/utils/index.js"
-    }
+      "import": {
+        "types": "./dist/utils/index.d.mts",
+        "default": "./dist/utils/index.mjs"
+      },
+      "require": {
+        "types": "./dist/utils/index.d.ts",
+        "default": "./dist/utils/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "bin": {
+    "react-skia-pack": "./bin/copy-wasm.mjs"
   },
   "files": [
     "dist",
     "public",
-    "scripts",
+    "bin",
     "README.md",
+    "MIGRATION.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "postinstall": "node scripts/postinstall.js",
     "prepublishOnly": "npm run build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p test --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint:pkg": "publint --strict && attw --pack . --profile node16"
   },
   "peerDependencies": {
+    "canvaskit-wasm": "^0.42.0",
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0"
   },
@@ -76,21 +113,28 @@
       "optional": true
     }
   },
-  "optionalDependencies": {
-    "canvaskit-wasm": "^0.40.0"
-  },
   "devDependencies": {
-    "@types/node": "^20.11.0",
-    "@types/react": "^18.2.0",
-    "@types/react-dom": "^18.2.0",
-    "canvaskit-wasm": "^0.40.0",
-    "tsup": "^8.0.1",
-    "typescript": "^5.3.3"
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@eslint/js": "^9.39.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "canvaskit-wasm": "^0.42.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "jsdom": "^27.4.0",
+    "publint": "^0.3.25",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsup": "^9",
+    "typescript": "^6",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^4.1.12"
   },
   "engines": {
-    "node": ">=18.0.0"
-  },
-  "dependencies": {
-    "@brainwires/react-skia-pack": "^1.0.2"
+    "node": ">=20"
   }
 }

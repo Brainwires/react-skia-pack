@@ -10,6 +10,7 @@ import {
 import { createColor, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawRoundedRect } from "../primitives/shapes"
 import { useSpring } from "../utils/animation"
+import { DEFAULT_ACCENT, drawFocusRingRect, useFocusVisible } from "./widget-utils"
 
 export interface SkiaSwitchProps {
   checked: boolean
@@ -21,6 +22,10 @@ export interface SkiaSwitchProps {
   onColor?: ColorTuple
   offColor?: ColorTuple
   thumbColor?: ColorTuple
+  /** Accessible name for the switch. */
+  "aria-label"?: string
+  /** Id of the element that labels the switch. */
+  "aria-labelledby"?: string
 }
 
 export function SkiaSwitch({
@@ -32,8 +37,11 @@ export function SkiaSwitch({
   disabled = false,
   onColor,
   offColor,
-  thumbColor
+  thumbColor,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy
 }: SkiaSwitchProps) {
+  const { focused, onFocus, onBlur } = useFocusVisible()
   // Animate the toggle position with spring physics
   const targetPosition = checked ? 1 : 0
   const animatedPosition = useSpring(targetPosition, {
@@ -79,11 +87,11 @@ export function SkiaSwitch({
 
       // Calculate dimensions
       const trackRadius = h / 2
-      const thumbRadius = (h - 8) / 2
+      const thumbRadius = Math.max(0, (h - 8) / 2)
       const thumbPadding = 4
 
       // Interpolate colors based on animated position
-      const defaultOnColor: ColorTuple = [0.2, 0.6, 1.0, 1.0]
+      const defaultOnColor: ColorTuple = DEFAULT_ACCENT
       const defaultOffColor: ColorTuple = isDark
         ? [0.3, 0.3, 0.35, 1.0]
         : [0.8, 0.8, 0.82, 1.0]
@@ -131,9 +139,11 @@ export function SkiaSwitch({
       const shadowPaint = new ck.Paint()
       shadowPaint.setColor(createColor(ck, [0, 0, 0, 0.2]))
       shadowPaint.setAntiAlias(true)
-      shadowPaint.setMaskFilter(ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 2, true))
+      const shadowBlur = ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 2, true)
+      shadowPaint.setMaskFilter(shadowBlur)
       canvas.drawCircle(thumbX, thumbY + 1, thumbRadius * thumbScale, shadowPaint)
       shadowPaint.delete()
+      shadowBlur.delete()
 
       // Draw thumb
       const thumbPaint = new ck.Paint()
@@ -146,7 +156,7 @@ export function SkiaSwitch({
 
       canvas.drawCircle(thumbX, thumbY, thumbRadius * thumbScale, thumbPaint)
 
-      // Focus ring when focused (simulated via hover for canvas)
+      // Hover halo around the thumb
       if (state.isHovering && !disabled) {
         const focusPaint = new ck.Paint()
         focusPaint.setColor(createColor(ck, [activeOnColor[0], activeOnColor[1], activeOnColor[2], 0.3]))
@@ -157,20 +167,29 @@ export function SkiaSwitch({
         focusPaint.delete()
       }
 
+      // Keyboard focus ring around the track
+      if (focused && !disabled) {
+        drawFocusRingRect(canvas, ck, 1, 1, w - 2, h - 2, Math.max(0, trackRadius - 1), activeOnColor)
+      }
+
       // Cleanup
       trackPaint.delete()
       thumbPaint.delete()
     },
-    [animatedPosition, disabled, onColor, offColor, thumbColor]
+    [animatedPosition, disabled, onColor, offColor, thumbColor, focused]
   )
 
   return (
     <div
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       aria-disabled={disabled}
       tabIndex={disabled ? -1 : 0}
       onKeyDown={handleKeyDown}
+      onFocus={onFocus}
+      onBlur={onBlur}
       className={className}
       style={{ outline: "none", display: "inline-block" }}
     >

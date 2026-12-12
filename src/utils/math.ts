@@ -58,9 +58,31 @@ export function mapRangeClamped(
 
 // Stepping and rounding
 
-export function roundToStep(value: number, step: number): number {
-  if (step === 0) return value
-  return Math.round(value / step) * step
+/** Number of decimal places in `n`'s shortest representation (handles `1e-7`). */
+function decimalPlaces(n: number): number {
+  if (!Number.isFinite(n)) return 0
+  const s = String(Math.abs(n))
+  const e = s.indexOf("e")
+  if (e >= 0) {
+    const mantissaDecimals = s.slice(0, e).split(".")[1]?.length ?? 0
+    return Math.max(0, mantissaDecimals - Number(s.slice(e + 1)))
+  }
+  return s.split(".")[1]?.length ?? 0
+}
+
+/**
+ * Snaps `value` to the nearest multiple of `step`, counted from `min`
+ * (default 0), so a range like min = 1, step = 2 snaps to 1, 3, 5, ...
+ * The result is rounded to the step's / min's decimal places, removing float
+ * error (e.g. 0.1 + 0.2 snaps to 0.3, not 0.30000000000000004).
+ */
+export function roundToStep(value: number, step: number, min?: number): number {
+  if (step === 0 || !Number.isFinite(step)) return value
+  const base = min !== undefined && Number.isFinite(min) ? min : 0
+  const snapped = base + Math.round((value - base) / step) * step
+  const decimals = Math.min(100, Math.max(decimalPlaces(step), decimalPlaces(base)))
+  if (decimals === 0 || !Number.isFinite(snapped)) return snapped
+  return Number(snapped.toFixed(decimals))
 }
 
 export function floorToStep(value: number, step: number): number {
@@ -109,8 +131,11 @@ export function sign(value: number): number {
   return 0
 }
 
+/**
+ * True modulo: the result has the sign of `m` (non-negative for positive `m`).
+ * `mod(n, 0)` returns `NaN`, matching the `%` operator.
+ */
 export function mod(n: number, m: number): number {
-  // True modulo (always positive)
   return ((n % m) + m) % m
 }
 
@@ -120,12 +145,19 @@ export function wrap(value: number, min: number, max: number): number {
   return mod(value - min, range) + min
 }
 
+/**
+ * Hermite smooth step between `edge0` and `edge1`.
+ * When `edge0 === edge1` it degrades to a hard step: 0 for `x < edge0`, else 1.
+ */
 export function smoothStep(edge0: number, edge1: number, x: number): number {
+  if (edge0 === edge1) return x < edge0 ? 0 : 1
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
   return t * t * (3 - 2 * t)
 }
 
+/** Ken Perlin's smoother step. Equal edges degrade to a hard step, like `smoothStep`. */
 export function smootherStep(edge0: number, edge1: number, x: number): number {
+  if (edge0 === edge1) return x < edge0 ? 0 : 1
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
   return t * t * t * (t * (t * 6 - 15) + 10)
 }
@@ -152,14 +184,31 @@ export function average(values: number[]): number {
   return sum(values) / values.length
 }
 
+// min/max loop instead of spreading into Math.min/Math.max, which overflows the
+// call stack for very large arrays (~100k+ elements).
+
+/** Smallest value (0 for an empty array). Like `Math.min`, any `NaN` yields `NaN`. */
 export function min(values: number[]): number {
   if (values.length === 0) return 0
-  return Math.min(...values)
+  let result = Infinity
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]
+    if (v !== v) return NaN
+    if (v < result) result = v
+  }
+  return result
 }
 
+/** Largest value (0 for an empty array). Like `Math.max`, any `NaN` yields `NaN`. */
 export function max(values: number[]): number {
   if (values.length === 0) return 0
-  return Math.max(...values)
+  let result = -Infinity
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]
+    if (v !== v) return NaN
+    if (v > result) result = v
+  }
+  return result
 }
 
 export function minMax(values: number[]): [number, number] {

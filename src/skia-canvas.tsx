@@ -4,11 +4,14 @@ import {
   useRef,
   useEffect,
   useCallback,
-  useState,
-  type CSSProperties
+  type CSSProperties,
+  type ReactNode
 } from "react"
-import type { CanvasKit, Surface, Canvas, Typeface } from "canvaskit-wasm"
-import { useCanvasKit, useTypeface } from "./skia-provider"
+import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
+import { useSkia } from "./skia-provider"
+import { useSkiaSurface } from "./internal/use-skia-surface"
+import { useIsDarkTheme } from "./internal/theme-store"
+import { SkiaPlaceholder } from "./internal/placeholder"
 
 export interface SkiaCanvasProps {
   width?: number
@@ -18,34 +21,17 @@ export interface SkiaCanvasProps {
   onDraw: (canvas: Canvas, ck: CanvasKit, width: number, height: number, typeface: Typeface | null) => void
   animate?: boolean
   id?: string
-}
-
-// Hook to detect and track theme changes
-function useThemeObserver() {
-  const [isDark, setIsDark] = useState(() => {
-    if (typeof document === "undefined") return false
-    return document.documentElement.classList.contains("dark")
-  })
-
-  useEffect(() => {
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        if (mutation.attributeName === "class") {
-          const newIsDark = document.documentElement.classList.contains("dark")
-          setIsDark(newIsDark)
-        }
-      })
-    })
-
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"]
-    })
-
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
+  /**
+   * ARIA role for the canvas element.
+   * @default "img"
+   */
+  role?: string
+  /** Accessible description of what the canvas shows. */
+  "aria-label"?: string
+  /** Replaces the default placeholder while CanvasKit is loading. */
+  loadingFallback?: ReactNode
+  /** Replaces the default placeholder when CanvasKit failed to load. */
+  errorFallback?: ReactNode
 }
 
 export function SkiaCanvas({
@@ -55,123 +41,63 @@ export function SkiaCanvas({
   style,
   onDraw,
   animate = false,
-  id
+  id,
+  role = "img",
+  "aria-label": ariaLabel,
+  loadingFallback,
+  errorFallback
 }: SkiaCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const surfaceRef = useRef<Surface | null>(null)
-  const animationFrameRef = useRef<number | null>(null)
-  const canvasKit = useCanvasKit()
-  const typeface = useTypeface()
-  const isDark = useThemeObserver()
+  const { canvasKit, typeface, error, renderer, maxWebGLContexts } = useSkia()
+  const isDark = useIsDarkTheme()
 
-  // Stable reference for draw callback
-  const drawRef = useRef(onDraw)
-  drawRef.current = onDraw
+  const draw = useCallback(
+    (canvas: Canvas, ck: CanvasKit, w: number, h: number) => {
+      onDraw(canvas, ck, w, h, typeface)
+    },
+    [onDraw, typeface]
+  )
 
-  // Create or recreate surface when dimensions change
-  const setupSurface = useCallback(() => {
-    if (!canvasKit || !canvasRef.current) return null
+  const { canvasRef, canvasKey, requestRedraw } = useSkiaSurface({
+    canvasKit,
+    width,
+    height,
+    animate,
+    renderer,
+    maxWebGLContexts,
+    onDraw: draw,
+    name: "SkiaCanvas"
+  })
 
-    // Clean up existing surface
-    if (surfaceRef.current) {
-      surfaceRef.current.delete()
-      surfaceRef.current = null
-    }
-
-    // Set canvas dimensions
-    const canvas = canvasRef.current
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = width * dpr
-    canvas.height = height * dpr
-
-    // Create surface
-    const surface = canvasKit.MakeCanvasSurface(canvas)
-    if (!surface) {
-      console.error("[SkiaCanvas] Failed to create surface")
-      return null
-    }
-
-    surfaceRef.current = surface
-    return surface
-  }, [canvasKit, width, height])
-
-  // Draw function
-  const draw = useCallback(() => {
-    if (!canvasKit || !surfaceRef.current) return
-
-    const surface = surfaceRef.current
-    const canvas = surface.getCanvas()
-    const dpr = window.devicePixelRatio || 1
-
-    // Scale for device pixel ratio
-    canvas.save()
-    canvas.scale(dpr, dpr)
-
-    // Call user's draw function with typeface
-    drawRef.current(canvas, canvasKit, width, height, typeface)
-
-    canvas.restore()
-
-    // Flush to display
-    surface.flush()
-
-    // Continue animation loop if enabled
-    if (animate) {
-      animationFrameRef.current = requestAnimationFrame(draw)
-    }
-  }, [canvasKit, width, height, animate, typeface])
-
-  // Setup and initial draw
+  // Redraw (never recreate) when the draw callback, typeface or theme changes.
   useEffect(() => {
-    const surface = setupSurface()
-    if (surface) {
-      draw()
-    }
-
-    return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current)
-        animationFrameRef.current = null
-      }
-      if (surfaceRef.current) {
-        surfaceRef.current.delete()
-        surfaceRef.current = null
-      }
-    }
-  }, [setupSurface, draw])
-
-  // Redraw when onDraw changes or theme changes (but not animate)
-  useEffect(() => {
-    if (surfaceRef.current && !animate) {
-      draw()
-    }
-  }, [onDraw, draw, animate, isDark])
+    requestRedraw()
+  }, [draw, isDark, requestRedraw])
 
   if (!canvasKit) {
+    if (error) {
+      if (errorFallback !== undefined) return <>{errorFallback}</>
+      return (
+        <SkiaPlaceholder width={width} height={height} className={className} style={style} isDark={isDark}>
+          Failed to load graphics engine
+        </SkiaPlaceholder>
+      )
+    }
+    if (loadingFallback !== undefined) return <>{loadingFallback}</>
     return (
-      <div
-        className={className}
-        style={{
-          width,
-          height,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: "var(--muted)",
-          borderRadius: "var(--radius)",
-          ...style
-        }}
-      >
-        <span className="text-muted-foreground text-sm">Loading chart...</span>
-      </div>
+      <SkiaPlaceholder width={width} height={height} className={className} style={style} isDark={isDark} busy>
+        Loading chart...
+      </SkiaPlaceholder>
     )
   }
 
   return (
     <canvas
+      key={canvasKey}
       ref={canvasRef}
       id={id}
       className={className}
+      role={role}
+      aria-label={ariaLabel}
       style={{
         width,
         height,
@@ -183,7 +109,7 @@ export function SkiaCanvas({
 
 // Hook for manual redraws
 export function useSkiaRedraw() {
-  const canvasKit = useCanvasKit()
+  const { canvasKit } = useSkia()
   const redrawCallbacks = useRef<Set<() => void>>(new Set())
 
   const registerRedraw = useCallback((callback: () => void) => {

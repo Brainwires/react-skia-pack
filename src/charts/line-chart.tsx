@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
 import {
   createLinearScale,
   scaleValue,
@@ -17,6 +18,7 @@ import {
   detectDarkMode,
   type ColorTuple
 } from "../utils/colors"
+import { drawText, drawRotatedText, truncateText } from "../primitives/text"
 
 export interface LineChartDataPoint {
   x: number | string | Date
@@ -46,9 +48,15 @@ export interface LineChartProps {
   xAxisLabels?: string[]
   formatXLabel?: (value: number) => string
   formatYLabel?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Line chart". */
+  "aria-label"?: string
 }
 
-const PADDING = { top: 20, right: 20, bottom: 40, left: 50 }
+const EMPTY_SERIES: LineChartSeries[] = []
+
+const BASE_PADDING = { top: 20, right: 20, bottom: 40, left: 50 }
+/** Extra room reserved for an axis title (`xAxisLabel` / `yAxisLabel`). */
+const AXIS_TITLE_SPACE = 16
 
 export function LineChart({
   data,
@@ -61,12 +69,15 @@ export function LineChart({
   showYAxis = true,
   showLegend = true,
   showPoints = true,
+  xAxisLabel,
+  yAxisLabel,
   xAxisLabels,
   formatXLabel = formatAxisValue,
-  formatYLabel = formatAxisValue
+  formatYLabel = formatAxisValue,
+  "aria-label": ariaLabel
 }: LineChartProps) {
   // Support both 'data' and 'series' props
-  const chartData = data || series || []
+  const chartData = data || series || EMPTY_SERIES
   // Process data to get numeric x values
   const processedData = useMemo(() => {
     return chartData.map((s, i) => ({
@@ -90,6 +101,7 @@ export function LineChart({
 
     processedData.forEach((series) => {
       series.points.forEach((p) => {
+        // calculateDomain ignores non-finite values
         allX.push(p.x)
         allY.push(p.y)
       })
@@ -109,8 +121,18 @@ export function LineChart({
       // Clear background
       canvas.clear(createColor(ck, theme.background))
 
+      const hasXTitle = showXAxis && !!xAxisLabel
+      const hasYTitle = showYAxis && !!yAxisLabel
+      const PADDING = {
+        ...BASE_PADDING,
+        bottom: BASE_PADDING.bottom + (hasXTitle ? AXIS_TITLE_SPACE : 0),
+        left: BASE_PADDING.left + (hasYTitle ? AXIS_TITLE_SPACE : 0)
+      }
       const chartWidth = w - PADDING.left - PADDING.right
       const chartHeight = h - PADDING.top - PADDING.bottom
+      // Baseline of the x tick labels (just above the x axis title, if any)
+      const xLabelY = h - 10 - (hasXTitle ? AXIS_TITLE_SPACE : 0)
+      const yLabelX = 5 + (hasYTitle ? AXIS_TITLE_SPACE : 0)
 
       // Create scales
       const xScale = createLinearScale(xDomain, [
@@ -144,9 +166,10 @@ export function LineChart({
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
-          const path = new ck.Path()
-          path.moveTo(PADDING.left, y)
-          path.lineTo(PADDING.left + chartWidth, y)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(PADDING.left, y)
+          pathBuilder.lineTo(PADDING.left + chartWidth, y)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
@@ -154,9 +177,10 @@ export function LineChart({
         const xTicks = calculateTicks(xDomain[0], xDomain[1], 5)
         xTicks.forEach((tick) => {
           const x = scaleValue(xScale, tick)
-          const path = new ck.Path()
-          path.moveTo(x, PADDING.top)
-          path.lineTo(x, PADDING.top + chartHeight)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(x, PADDING.top)
+          pathBuilder.lineTo(x, PADDING.top + chartHeight)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
@@ -164,9 +188,10 @@ export function LineChart({
 
       // Draw axes
       if (showXAxis) {
-        const axisPath = new ck.Path()
-        axisPath.moveTo(PADDING.left, PADDING.top + chartHeight)
-        axisPath.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        const axisPathBuilder = new ck.PathBuilder()
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        const axisPath = axisPathBuilder.detachAndDelete()
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
@@ -178,20 +203,20 @@ export function LineChart({
           const avgLabelWidth = 50 // Approximate width per label in pixels
           const maxLabels = Math.max(2, Math.floor(chartWidth / avgLabelWidth))
           const step = Math.ceil(numLabels / maxLabels)
+          // Each drawn label may use the horizontal space of the labels it
+          // stands for, minus a small gap; longer ones are ellipsized by
+          // their measured width.
+          const slotWidth = chartWidth / Math.max(1, numLabels - 1)
+          const maxLabelWidth = Math.max(0, Math.min(chartWidth, step * slotWidth) - 6)
 
           xAxisLabels.forEach((label, i) => {
             // Only draw every Nth label, always include first and last
             if (i % step !== 0 && i !== numLabels - 1) return
 
             const x = PADDING.left + (i / (numLabels - 1 || 1)) * chartWidth
-            // Truncate label if too long
-            const displayLabel = label.length > 8 ? label.slice(0, 5) : label
-            const blob = ck.TextBlob.MakeFromText(displayLabel, font)
-            if (blob) {
-              // Center the label under its position
-              canvas.drawTextBlob(blob, x - 15, h - 10, textPaint)
-              blob.delete()
-            }
+            const displayLabel = truncateText(ck, String(label ?? ""), font, maxLabelWidth)
+            // Centered under its position
+            drawText(canvas, ck, displayLabel, x, xLabelY, font, textPaint, "center")
           })
         } else {
           // Use calculated ticks
@@ -201,18 +226,25 @@ export function LineChart({
             const label = formatXLabel(tick)
             const blob = ck.TextBlob.MakeFromText(label, font)
             if (blob) {
-              canvas.drawTextBlob(blob, x - 10, h - 10, textPaint)
+              canvas.drawTextBlob(blob, x - 10, xLabelY, textPaint)
               blob.delete()
             }
           })
+        }
+        if (hasXTitle) {
+          const titleFont = new ck.Font(typeface, 11)
+          const title = truncateText(ck, xAxisLabel, titleFont, Math.max(0, chartWidth))
+          drawText(canvas, ck, title, PADDING.left + chartWidth / 2, h - 6, titleFont, textPaint, "center")
+          titleFont.delete()
         }
         font.delete()
       }
 
       if (showYAxis) {
-        const axisPath = new ck.Path()
-        axisPath.moveTo(PADDING.left, PADDING.top)
-        axisPath.lineTo(PADDING.left, PADDING.top + chartHeight)
+        const axisPathBuilder = new ck.PathBuilder()
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top)
+        axisPathBuilder.lineTo(PADDING.left, PADDING.top + chartHeight)
+        const axisPath = axisPathBuilder.detachAndDelete()
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
@@ -224,44 +256,66 @@ export function LineChart({
           const label = formatYLabel(tick)
           const blob = ck.TextBlob.MakeFromText(label, font)
           if (blob) {
-            canvas.drawTextBlob(blob, 5, y + 3, textPaint)
+            canvas.drawTextBlob(blob, yLabelX, y + 3, textPaint)
             blob.delete()
           }
         })
         font.delete()
+
+        if (hasYTitle) {
+          // Rotated to read bottom-to-top, centered on the plot area
+          const titleFont = new ck.Font(typeface, 11)
+          const title = truncateText(ck, yAxisLabel, titleFont, Math.max(0, chartHeight))
+          drawRotatedText(canvas, ck, title, 12, PADDING.top + chartHeight / 2, -90, titleFont, textPaint, "center")
+          titleFont.delete()
+        }
       }
 
       // Draw lines
       processedData.forEach((series) => {
-        if (series.points.length < 2) return
+        // Points with non-finite coordinates are skipped and break the line
+        const finitePoints = series.points.filter(
+          (p) => Number.isFinite(p.x) && Number.isFinite(p.y)
+        )
+        if (finitePoints.length === 0) return
 
-        const linePaint = new ck.Paint()
-        linePaint.setColor(createColor(ck, series.color))
-        linePaint.setStrokeWidth(2)
-        linePaint.setStyle(ck.PaintStyle.Stroke)
-        linePaint.setAntiAlias(true)
+        if (finitePoints.length > 1) {
+          const linePaint = new ck.Paint()
+          linePaint.setColor(createColor(ck, series.color))
+          linePaint.setStrokeWidth(2)
+          linePaint.setStyle(ck.PaintStyle.Stroke)
+          linePaint.setAntiAlias(true)
 
-        const path = new ck.Path()
-        series.points.forEach((point, i) => {
-          const x = scaleValue(xScale, point.x)
-          const y = scaleValue(yScale, point.y)
-          if (i === 0) {
-            path.moveTo(x, y)
-          } else {
-            path.lineTo(x, y)
-          }
-        })
-        canvas.drawPath(path, linePaint)
-        path.delete()
+          const pathBuilder = new ck.PathBuilder()
+          let penDown = false
+          series.points.forEach((point) => {
+            if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+              penDown = false
+              return
+            }
+            const x = scaleValue(xScale, point.x)
+            const y = scaleValue(yScale, point.y)
+            if (!penDown) {
+              pathBuilder.moveTo(x, y)
+              penDown = true
+            } else {
+              pathBuilder.lineTo(x, y)
+            }
+          })
+          const path = pathBuilder.detachAndDelete()
+          canvas.drawPath(path, linePaint)
+          path.delete()
+          linePaint.delete()
+        }
 
-        // Draw points
-        if (showPoints) {
+        // Draw points (a single-point series is always drawn as a dot, since it has no line)
+        if (showPoints || finitePoints.length === 1) {
           const pointPaint = new ck.Paint()
           pointPaint.setColor(createColor(ck, series.color))
           pointPaint.setStyle(ck.PaintStyle.Fill)
           pointPaint.setAntiAlias(true)
 
-          series.points.forEach((point) => {
+          finitePoints.forEach((point) => {
             const x = scaleValue(xScale, point.x)
             const y = scaleValue(yScale, point.y)
             canvas.drawCircle(x, y, 3, pointPaint)
@@ -269,8 +323,6 @@ export function LineChart({
 
           pointPaint.delete()
         }
-
-        linePaint.delete()
       })
 
       // Draw legend
@@ -290,9 +342,9 @@ export function LineChart({
           const blob = ck.TextBlob.MakeFromText(series.name, font)
           if (blob) {
             canvas.drawTextBlob(blob, legendX + 15, legendY + 9, textPaint)
-            legendX += 15 + series.name.length * 6 + 15
             blob.delete()
           }
+          legendX += 15 + textWidth(ck, series.name, font, 6) + 15
 
           dotPaint.delete()
         })
@@ -313,6 +365,8 @@ export function LineChart({
       showYAxis,
       showLegend,
       showPoints,
+      xAxisLabel,
+      yAxisLabel,
       xAxisLabels,
       formatXLabel,
       formatYLabel
@@ -325,6 +379,7 @@ export function LineChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Line chart"}
     />
   )
 }

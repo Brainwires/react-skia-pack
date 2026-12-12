@@ -159,7 +159,7 @@ function Dashboard() {
 
 function App() {
   return (
-    <SkiaProvider wasmPath="/canvaskit/">
+    <SkiaProvider wasmPath="/wasm/canvaskit/">
       <Dashboard />
     </SkiaProvider>
   )

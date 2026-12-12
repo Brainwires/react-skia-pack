@@ -180,7 +180,8 @@ export function createAnimation(
 
   const tick = (now: number) => {
     const elapsed = now - startTime
-    const progress = Math.min(elapsed / duration, 1)
+    // duration <= 0 (or NaN) completes on the first frame instead of yielding NaN
+    const progress = duration > 0 ? Math.min(Math.max(elapsed / duration, 0), 1) : 1
     const easedProgress = easingFn(progress)
     const value = from + (to - from) * easedProgress
 
@@ -214,33 +215,38 @@ export function useAnimation(
   const { duration = 300, easing: easingFn = easing.easeOutCubic, immediate = false } = config
   const [value, setValue] = useState(target)
   const [isAnimating, setIsAnimating] = useState(false)
+  // Latest displayed value, so a new target animates from where the value
+  // currently is rather than from the previous target (avoids jumps/jitter).
+  const valueRef = useRef(target)
   const prevTarget = useRef(target)
-  const cancelRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
-    // Cancel any ongoing animation
-    cancelRef.current?.()
-
     if (immediate || prevTarget.current === target) {
-      setValue(target)
+      valueRef.current = target
       prevTarget.current = target
+      setValue(target)
+      setIsAnimating(false)
       return
     }
 
+    prevTarget.current = target
     setIsAnimating(true)
 
-    const cancel = createAnimation(prevTarget.current, target, {
+    const cancel = createAnimation(valueRef.current, target, {
       duration,
       easing: easingFn,
-      onUpdate: setValue,
+      onUpdate: (v) => {
+        valueRef.current = v
+        setValue(v)
+      },
       onComplete: () => setIsAnimating(false)
     })
 
-    cancelRef.current = cancel
-    prevTarget.current = target
-
     return () => {
+      // Cancelled mid-flight (new target, config change or unmount). The next
+      // effect run (if any) sets isAnimating again as appropriate.
       cancel()
+      setIsAnimating(false)
     }
   }, [target, duration, easingFn, immediate])
 
@@ -386,20 +392,21 @@ export function interpolateKeyframes<T extends number | Record<string, number>>(
 
   // Sort by offset
   const sorted = [...keyframes].sort((a, b) => a.offset - b.offset)
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
 
-  // Find surrounding keyframes
+  // Clamp outside the keyframe range instead of extrapolating
+  if (!(t > first.offset)) return first.value
+  if (t >= last.offset) return last.value
+
+  // Find surrounding keyframes (first.offset < t < last.offset here)
   let fromIdx = 0
   let toIdx = 1
-
   for (let i = 0; i < sorted.length - 1; i++) {
     if (t >= sorted[i].offset && t <= sorted[i + 1].offset) {
       fromIdx = i
       toIdx = i + 1
       break
-    }
-    if (t > sorted[i + 1].offset) {
-      fromIdx = i + 1
-      toIdx = i + 1
     }
   }
 

@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
 import {
   getSeriesColor,
   createColor,
@@ -28,6 +29,8 @@ export interface PieChartProps {
   showLabels?: boolean
   showLegend?: boolean
   showPercentages?: boolean
+  /** Accessible label for the canvas. Defaults to "Pie chart" (or "Donut chart"). */
+  "aria-label"?: string
 }
 
 export function PieChart({
@@ -39,18 +42,21 @@ export function PieChart({
   donutRatio = 0.5,
   showLabels = true,
   showLegend = true,
-  showPercentages = true
+  showPercentages = true,
+  "aria-label": ariaLabel
 }: PieChartProps) {
   // Add colors and calculate percentages
   const processedData = useMemo(() => {
-    const total = data.reduce((sum, item) => sum + item.value, 0)
-    return data
-      .filter((item) => item.value > 0)
-      .map((item, i) => ({
-        ...item,
-        color: item.color || getSeriesColor(i),
-        percentage: total > 0 ? item.value / total : 0
-      }))
+    // Only positive, finite values form slices; the total is computed from the
+    // same filtered set so percentages always sum to 100%.
+    const slices = data.filter((item) => Number.isFinite(item.value) && item.value > 0)
+    const total = slices.reduce((sum, item) => sum + item.value, 0)
+    if (!(total > 0) || !Number.isFinite(total)) return []
+    return slices.map((item, i) => ({
+      ...item,
+      color: item.color || getSeriesColor(i),
+      percentage: item.value / total
+    }))
   }, [data])
 
   const draw = useCallback(
@@ -97,15 +103,15 @@ export function PieChart({
         slicePaint.setAntiAlias(true)
 
         // Create arc path
-        const path = new ck.Path()
+        const pathBuilder = new ck.PathBuilder()
 
         if (donut) {
           // Outer arc
-          path.moveTo(
+          pathBuilder.moveTo(
             centerX + radius * Math.cos(startAngle),
             centerY + radius * Math.sin(startAngle)
           )
-          path.arcToOval(
+          pathBuilder.arcToOval(
             ck.LTRBRect(
               centerX - radius,
               centerY - radius,
@@ -119,13 +125,13 @@ export function PieChart({
 
           // Line to inner arc
           const endAngle = startAngle + sweepAngle
-          path.lineTo(
+          pathBuilder.lineTo(
             centerX + innerRadius * Math.cos(endAngle),
             centerY + innerRadius * Math.sin(endAngle)
           )
 
           // Inner arc (reverse direction)
-          path.arcToOval(
+          pathBuilder.arcToOval(
             ck.LTRBRect(
               centerX - innerRadius,
               centerY - innerRadius,
@@ -137,15 +143,15 @@ export function PieChart({
             false
           )
 
-          path.close()
+          pathBuilder.close()
         } else {
           // Simple pie slice
-          path.moveTo(centerX, centerY)
-          path.lineTo(
+          pathBuilder.moveTo(centerX, centerY)
+          pathBuilder.lineTo(
             centerX + radius * Math.cos(startAngle),
             centerY + radius * Math.sin(startAngle)
           )
-          path.arcToOval(
+          pathBuilder.arcToOval(
             ck.LTRBRect(
               centerX - radius,
               centerY - radius,
@@ -156,9 +162,10 @@ export function PieChart({
             (sweepAngle * 180) / Math.PI,
             false
           )
-          path.close()
+          pathBuilder.close()
         }
 
+        const path = pathBuilder.detachAndDelete()
         canvas.drawPath(path, slicePaint)
 
         // Draw label
@@ -210,7 +217,7 @@ export function PieChart({
             ? `${item.label} (${formatPercent(item.percentage, 0)})`
             : item.label
           // Increased padding: dot (12) + gap (8) + text + spacing (20)
-          return { ...item, legendText, width: 40 + legendText.length * 7 }
+          return { ...item, legendText, width: 40 + textWidth(ck, legendText, font, 7) }
         })
 
         const totalWidth = legendItems.reduce((sum, item) => sum + item.width, 0)
@@ -248,6 +255,7 @@ export function PieChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? (donut ? "Donut chart" : "Pie chart")}
     />
   )
 }
