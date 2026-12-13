@@ -214,3 +214,16 @@ export function separateLabels(
   }
   return [ca, cb]
 }
+
+/**
+ * `aria-label` for a widget: the caller's label, or `fallback` when the
+ * widget has neither `aria-label` nor `aria-labelledby` (ARIA requires these
+ * roles to have an accessible name). Pass a descriptive label in real UIs.
+ */
+export function widgetLabel(
+  ariaLabel: string | undefined,
+  ariaLabelledBy: string | undefined,
+  fallback: string
+): string | undefined {
+  return ariaLabel ?? (ariaLabelledBy ? undefined : fallback)
+}

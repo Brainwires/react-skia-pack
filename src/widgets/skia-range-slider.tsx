@@ -22,7 +22,8 @@ import {
   separateLabels,
   overlayStyle,
   snapToStep,
-  valueToRatio
+  valueToRatio,
+  widgetLabel
 } from "./widget-utils"
 
 export interface SkiaRangeSliderProps {
@@ -542,13 +543,15 @@ export function SkiaRangeSlider({
   return (
     <div
       role="group"
-      aria-label={ariaLabel}
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Range")}
       aria-labelledby={ariaLabelledBy}
       aria-disabled={disabled}
       className={className}
       style={{ position: "relative", width, height }}
     >
       <SkiaInteractiveCanvas
+        // Decorative: the accessible element is the overlay / wrapper
+        role="presentation"
         width={width}
         height={height}
         onDraw={draw}

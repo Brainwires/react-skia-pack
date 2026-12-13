@@ -8,7 +8,7 @@ import { drawRoundedRect } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
 import { easing } from "../utils/animation"
 import { useAnimation } from "../utils/animation-hooks"
-import { DEFAULT_ACCENT } from "./widget-utils"
+import { DEFAULT_ACCENT, widgetLabel } from "./widget-utils"
 
 const formatPercent = (v: number): string => `${Math.round(v)}%`
 
@@ -235,7 +235,7 @@ export function SkiaProgress({
   return (
     <div
       role="progressbar"
-      aria-label={ariaLabel}
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Progress")}
       aria-labelledby={ariaLabelledBy}
       aria-valuenow={Math.round(clampedValue)}
       aria-valuemin={0}

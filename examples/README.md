@@ -39,7 +39,7 @@ Complete dashboard application featuring:
 - Interactive controls
 - Responsive layout
 - Auto-refresh functionality
-- A 30-canvas stress page (`/stress/`) for the WebGL context budget and context loss
+- A stress page with 30+ canvases (`/stress/`) for the WebGL context budget and context loss
 
 **Start:**
 ```bash

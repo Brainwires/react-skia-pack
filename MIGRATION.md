@@ -15,6 +15,10 @@ CanvasKit 0.42 section too.
 If you import `useAnimation`, `useSpring` or `useAnimationLoop` from `@brainwires/react-skia-pack/utils`,
 import them from the package root instead (see "Animation hooks moved out of `./utils`").
 
+Two widget changes can affect tests and integrations: `SkiaRangeSlider` now exposes two
+`role="slider"` thumbs inside a group, and `SkiaAudioPlayer` no longer sets `crossOrigin` by default
+(see the sections at the end).
+
 ## Requirements
 
 - **Node.js >= 20** for installing and building (the `engines` field was `>=18` in 1.x).
@@ -242,4 +246,28 @@ right after calling `redraw()` (for example for a screenshot), wait for the next
 ```ts
 ref.current?.redraw()
 await new Promise(requestAnimationFrame)
+```
+
+## `SkiaAudioPlayer` does not set `crossOrigin` by default
+
+1.x always rendered `<audio crossorigin="anonymous">`. A cross-origin source without CORS headers
+then failed to load at all. 2.0 leaves `crossOrigin` unset by default, so such sources play; the
+Web Audio visualization is only attached to same-origin sources (including `blob:` / `data:`) or
+when you opt in. If your audio comes from another origin that sends CORS headers and you want the
+visualization, pass the attribute explicitly:
+
+```tsx
+<SkiaAudioPlayer src="https://cdn.example.com/track.mp3" crossOrigin="anonymous" />
+```
+
+## `SkiaRangeSlider` exposes two slider thumbs
+
+The range slider follows the WAI-ARIA multi-thumb pattern: the outer element is a `role="group"`
+(labelled by `aria-label` / `aria-labelledby`), and each thumb is its own focusable
+`role="slider"` with its own value, labelled "Minimum" and "Maximum" by default (`thumbLabels`
+changes them). Tab moves between the thumbs. Tests that did `getByRole("slider")` on a range slider
+now find two elements; query by name instead:
+
+```ts
+screen.getByRole("slider", { name: "Minimum" })
 ```

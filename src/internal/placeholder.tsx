@@ -15,9 +15,11 @@ interface SkiaPlaceholderProps {
 
 /**
  * Neutral box shown in place of a canvas while CanvasKit loads or after it
- * failed to load. Styled inline with CSS-variable hooks (shadcn names) that
- * fall back to sensible defaults, so it needs no CSS framework and injects no
- * class names beyond the consumer's own.
+ * failed to load. Styled inline, so it needs no CSS framework. The background
+ * follows the shadcn `--muted` variable when it holds a full color. The text
+ * keeps the 1.x `text-muted-foreground text-sm` classes, so Tailwind / shadcn
+ * apps (including v3, whose variables are bare HSL triplets that cannot be used
+ * in `var()` directly) still theme it; elsewhere the inline color applies.
  */
 export function SkiaPlaceholder({
   width,
@@ -43,14 +45,14 @@ export function SkiaPlaceholder({
         justifyContent: "center",
         boxSizing: "border-box",
         backgroundColor: `var(--muted, ${background})`,
-        color: `var(--muted-foreground, ${foreground})`,
+        color: foreground,
         borderRadius: "var(--radius, 0.5rem)",
         fontSize: 14,
         lineHeight: 1.4,
         ...style
       }}
     >
-      <span>{children}</span>
+      <span className="text-muted-foreground text-sm">{children}</span>
     </div>
   )
 }

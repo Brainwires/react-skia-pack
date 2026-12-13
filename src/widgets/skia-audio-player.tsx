@@ -386,6 +386,8 @@ function WaveformVisualization({ width, height, accentColor, analyserRef, dummyD
 
   return (
     <SkiaInteractiveCanvas
+      // Decorative: the accessible element is the overlay / wrapper
+      role="presentation"
       width={width}
       height={height}
       onDraw={draw}
@@ -641,6 +643,8 @@ function ControlsBar({ width, height, accentColor, showTimeline, showVolume }: C
 
   return (
     <SkiaInteractiveCanvas
+      // Decorative: the accessible element is the overlay / wrapper
+      role="presentation"
       width={width}
       height={height}
       onDraw={draw}

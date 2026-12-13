@@ -22,7 +22,8 @@ import {
   pointerToKnobAngle,
   snapToStep,
   useFocusVisible,
-  valueToRatio
+  valueToRatio,
+  widgetLabel
 } from "./widget-utils"
 
 export interface SkiaKnobProps {
@@ -466,7 +467,7 @@ export function SkiaKnob({
   return (
     <div
       role="slider"
-      aria-label={ariaLabel}
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Knob")}
       aria-labelledby={ariaLabelledBy}
       aria-valuenow={value}
       aria-valuemin={min}
@@ -481,6 +482,8 @@ export function SkiaKnob({
       style={{ outline: "none", display: "inline-block" }}
     >
       <SkiaInteractiveCanvas
+        // Decorative: the accessible element is the overlay / wrapper
+        role="presentation"
         width={size}
         height={size}
         onDraw={draw}

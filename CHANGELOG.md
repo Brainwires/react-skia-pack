@@ -33,6 +33,14 @@ to `PathBuilder`.
 - **Default font is now Inter.** Canvas text used CanvasKit's embedded monospace font; it is now
   drawn with the bundled Inter Regular (SIL OFL 1.1), served from `${wasmPath}Inter-Regular.ttf`
   and copied there by `react-skia-pack copy-wasm`. Text metrics change, so layouts may shift.
+- **Animation hooks moved to the package root.** `useAnimation`, `useSpring` and
+  `useAnimationLoop` are no longer exported from `./utils` (which is now React-free).
+- **`SkiaAudioPlayer` no longer sets `crossOrigin="anonymous"`** on its `<audio>` element. Sources
+  without CORS headers now play instead of failing to load; for a cross-origin source served with
+  CORS, pass `crossOrigin="anonymous"` to keep the waveform / spectrum visualization.
+- **`SkiaRangeSlider` markup:** the outer element is a `role="group"` containing two
+  `role="slider"` thumbs (`aria-label` "Minimum" / "Maximum" by default), instead of a single
+  `role="slider"` element for both values. Update tests and selectors that relied on the old role.
 
 ### Packaging
 
@@ -130,6 +138,15 @@ to `PathBuilder`.
 - The audio player backs its drawn controls with transparent native controls (play / pause, seek,
   volume, mute), so they are reachable with Tab and announced by screen readers.
 - Charts accept an `aria-label` and default to a descriptive one.
+- Widgets always have an accessible name, as ARIA requires for their roles: without `aria-label`
+  or `aria-labelledby` they fall back to "Slider", "Knob", "Switch", "Range", "Progress" or
+  "Level". Pass a descriptive label in real UIs.
+- Widget canvases are `role="presentation"`, so screen readers announce the labelled control (or
+  the range slider's group / audio player's region) rather than an unlabelled canvas.
+- The loading / error placeholder keeps the 1.x `text-muted-foreground text-sm` classes on its
+  text, so Tailwind / shadcn themes (including shadcn v3's bare-HSL variables) still apply.
+- Verified with axe-core (no violations on the example dashboard and the widget stress page) and
+  by keyboard in Chrome: Tab order, arrow / Home / End keys, play / pause, seek and volume.
 
 ### Tooling
 

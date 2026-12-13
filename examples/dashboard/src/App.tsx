@@ -57,12 +57,12 @@ function Dashboard() {
   }, [autoUpdate, updateInterval])
 
   return (
-    <div className="dashboard">
+    <main className="dashboard">
       <header className="dashboard-header">
         <h1>Analytics Dashboard</h1>
         <p>Real-time performance metrics</p>
         <p className="test-link">
-          <a href="/stress/">Stress test page (28 canvases, WebGL budget test)</a>
+          <a href="/stress/">Stress test page (30+ canvases, WebGL budget test)</a>
         </p>
       </header>
 
@@ -155,7 +155,7 @@ function Dashboard() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   )
 }
 

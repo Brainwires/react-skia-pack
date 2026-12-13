@@ -1,5 +1,5 @@
 /**
- * TEST PAGE: renders 24 charts + 6 widgets (30 canvases) on one page so the
+ * TEST PAGE: renders 24 charts + 8 widgets on one page so the
  * WebGL context budget (SkiaProvider `maxWebGLContexts`, default 8) and the
  * software fallback can be exercised, plus a button that simulates a WebGL
  * context loss. Not part of the dashboard demo.
@@ -8,7 +8,7 @@
  *   ?renderer=auto|webgl|software   (default: auto)
  *   ?max=<n>                        maxWebGLContexts (default: provider default, 8)
  */
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { SkiaProvider, type SkiaRenderer } from "@brainwires/react-skia-pack"
 import {
   LineChart,
@@ -24,7 +24,15 @@ import {
   FunnelChart,
   TreemapChart
 } from "@brainwires/react-skia-pack/charts"
-import { SkiaSlider, SkiaSwitch, SkiaKnob, SkiaProgress, SkiaRangeSlider } from "@brainwires/react-skia-pack/widgets"
+import {
+  SkiaSlider,
+  SkiaSwitch,
+  SkiaKnob,
+  SkiaProgress,
+  SkiaRangeSlider,
+  SkiaMeter,
+  SkiaAudioPlayer
+} from "@brainwires/react-skia-pack/widgets"
 import "./stress.css"
 
 const W = 300
@@ -162,12 +170,45 @@ function TestTools() {
   )
 }
 
+/** A five-second 440 Hz tone as a same-origin WAV blob URL (no audio asset needed). */
+function useTestToneUrl(): string | undefined {
+  const [url, setUrl] = useState<string>()
+  useEffect(() => {
+    const rate = 8000
+    const samples = rate * 5
+    const view = new DataView(new ArrayBuffer(44 + samples * 2))
+    const text = (offset: number, value: string) => {
+      for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i))
+    }
+    text(0, "RIFF")
+    view.setUint32(4, 36 + samples * 2, true)
+    text(8, "WAVEfmt ")
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true) // PCM
+    view.setUint16(22, 1, true) // mono
+    view.setUint32(24, rate, true)
+    view.setUint32(28, rate * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    text(36, "data")
+    view.setUint32(40, samples * 2, true)
+    for (let i = 0; i < samples; i++) {
+      view.setInt16(44 + i * 2, Math.sin((2 * Math.PI * 440 * i) / rate) * 8000, true)
+    }
+    const objectUrl = URL.createObjectURL(new Blob([view], { type: "audio/wav" }))
+    setUrl(objectUrl)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [])
+  return url
+}
+
 function StressGrid() {
   const [slider, setSlider] = useState(40)
   const [on, setOn] = useState(true)
   const [knob, setKnob] = useState(60)
   // Close thumbs: the value labels must be pushed apart, not overlap
   const [range, setRange] = useState<[number, number]>([48, 51])
+  const toneUrl = useTestToneUrl()
 
   return (
     <div className="stress-grid">
@@ -253,7 +294,7 @@ function StressGrid() {
         <TreemapChart data={treemap} width={W} height={H} showLabels />
       </Card>
 
-      {/* 6 widgets */}
+      {/* 8 widgets */}
       <Card title="W1. Slider">
         <SkiaSlider value={slider} onChange={setSlider} width={W - 20} height={40} showValue aria-label="Test slider" />
       </Card>
@@ -272,6 +313,12 @@ function StressGrid() {
       <Card title="W6. Range (vertical)">
         <SkiaRangeSlider value={range} onChange={setRange} orientation="vertical" width={80} height={H - 20} showValues aria-label="Test vertical range" />
       </Card>
+      <Card title="W7. Meter">
+        <SkiaMeter value={knob} orientation="horizontal" width={W - 20} height={24} showValue aria-label="Test meter" />
+      </Card>
+      <Card title="W8. Audio player">
+        {toneUrl && <SkiaAudioPlayer src={toneUrl} width={W - 20} height={120} />}
+      </Card>
     </div>
   )
 }
@@ -280,18 +327,18 @@ export default function StressPage() {
   const { renderer, max } = readParams()
   return (
     <SkiaProvider wasmPath="/wasm/canvaskit/" renderer={renderer} maxWebGLContexts={max}>
-      <div className="stress">
+      <main className="stress">
         <div className="test-banner" role="note">
           <h1>TEST PAGE: WebGL budget stress test</h1>
           <p>
-            30 canvases (24 charts + 6 widgets) on one page. renderer=<code>{renderer}</code>, maxWebGLContexts=
+            32+ canvases (24 charts + 8 widgets) on one page. renderer=<code>{renderer}</code>, maxWebGLContexts=
             <code>{max ?? "default (8)"}</code>. Change with <code>?renderer=auto|webgl|software&amp;max=N</code>.
             Not part of the dashboard demo. <a href="/">Back to dashboard</a>
           </p>
           <TestTools />
         </div>
         <StressGrid />
-      </div>
+      </main>
     </SkiaProvider>
   )
 }

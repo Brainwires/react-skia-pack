@@ -8,7 +8,7 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      // Two pages: the dashboard and a test page with 30 canvases for the
+      // Two pages: the dashboard and a test page with 30+ canvases for the
       // WebGL budget / context-loss fallback (served at /stress/).
       input: {
         main: "index.html",

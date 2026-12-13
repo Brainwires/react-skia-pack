@@ -10,7 +10,7 @@ import {
 import { createColor, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawRoundedRect } from "../primitives/shapes"
 import { useSpring } from "../utils/animation-hooks"
-import { DEFAULT_ACCENT, drawFocusRingRect, useFocusVisible } from "./widget-utils"
+import { DEFAULT_ACCENT, drawFocusRingRect, useFocusVisible, widgetLabel } from "./widget-utils"
 
 export interface SkiaSwitchProps {
   checked: boolean
@@ -183,7 +183,7 @@ export function SkiaSwitch({
     <div
       role="switch"
       aria-checked={checked}
-      aria-label={ariaLabel}
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Switch")}
       aria-labelledby={ariaLabelledBy}
       aria-disabled={disabled}
       tabIndex={disabled ? -1 : 0}
@@ -194,6 +194,8 @@ export function SkiaSwitch({
       style={{ outline: "none", display: "inline-block" }}
     >
       <SkiaInteractiveCanvas
+        // Decorative: the accessible element is the overlay / wrapper
+        role="presentation"
         width={width}
         height={height}
         onDraw={draw}

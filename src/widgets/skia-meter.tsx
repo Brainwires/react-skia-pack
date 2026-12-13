@@ -9,7 +9,7 @@ import { drawText, createFont } from "../primitives/text"
 import { easing } from "../utils/animation"
 import { useAnimation } from "../utils/animation-hooks"
 import { clamp, lerp } from "../utils/geometry"
-import { formatInteger, valueToRatio } from "./widget-utils"
+import { formatInteger, valueToRatio, widgetLabel } from "./widget-utils"
 
 // Default gradient colors (green -> yellow -> red). Module constants keep a
 // stable identity so they do not invalidate the draw callback every render.
@@ -312,7 +312,7 @@ export function SkiaMeter({
   return (
     <div
       role="meter"
-      aria-label={ariaLabel}
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Level")}
       aria-labelledby={ariaLabelledBy}
       aria-valuenow={clampedValue}
       aria-valuemin={min}

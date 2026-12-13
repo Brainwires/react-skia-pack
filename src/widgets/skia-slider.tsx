@@ -21,7 +21,8 @@ import {
   formatInteger,
   snapToStep,
   useFocusVisible,
-  valueToRatio
+  valueToRatio,
+  widgetLabel
 } from "./widget-utils"
 
 export interface SkiaSliderProps {
@@ -403,7 +404,7 @@ export function SkiaSlider({
   return (
     <div
       role="slider"
-      aria-label={ariaLabel}
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Slider")}
       aria-labelledby={ariaLabelledBy}
       aria-valuenow={value}
       aria-valuemin={min}
@@ -420,6 +421,8 @@ export function SkiaSlider({
       style={{ outline: "none" }}
     >
       <SkiaInteractiveCanvas
+        // Decorative: the accessible element is the overlay / wrapper
+        role="presentation"
         width={width}
         height={height}
         onDraw={draw}

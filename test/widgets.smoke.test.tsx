@@ -191,6 +191,26 @@ describe("widget markup / ARIA", () => {
     expect(get("VU stereo dB").html).toContain('aria-label="Right"')
   })
 
+  it("every widget role has an accessible name, defaulting when no label is given", () => {
+    const named = (Component: any, props: Record<string, unknown>) => renderToStaticMarkup(createElement(Component, props))
+    const cases: Array<[any, Record<string, unknown>, string, string]> = [
+      [W.SkiaSlider, { value: 1, onChange: noop }, "slider", "Slider"],
+      [W.SkiaKnob, { value: 1, onChange: noop }, "slider", "Knob"],
+      [W.SkiaSwitch, { checked: false, onChange: noop }, "switch", "Switch"],
+      [W.SkiaRangeSlider, { value: [1, 2], onChange: noop }, "group", "Range"],
+      [W.SkiaProgress, { value: 1 }, "progressbar", "Progress"],
+      [W.SkiaMeter, { value: 1 }, "meter", "Level"]
+    ]
+    for (const [Component, props, role, fallback] of cases) {
+      expect(named(Component, props)).toMatch(new RegExp(`role="${role}"[^>]*aria-label="${fallback}"`))
+      // The caller's label wins; aria-labelledby suppresses the fallback
+      expect(named(Component, { ...props, "aria-label": "Custom" })).toContain('aria-label="Custom"')
+      const labelledBy = named(Component, { ...props, "aria-labelledby": "lbl" })
+      expect(labelledBy).toContain('aria-labelledby="lbl"')
+      expect(labelledBy).not.toContain(`aria-label="${fallback}"`)
+    }
+  })
+
   it("Audio player has native overlay controls and no default crossOrigin", () => {
     const html = get("Audio default").html
     for (const name of ["Play", "Seek", "Volume", "Mute"]) expect(html).toContain(`aria-label="${name}"`)
