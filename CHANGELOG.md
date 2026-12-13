@@ -40,9 +40,12 @@ to `PathBuilder`.
   every entry point (`.`, `./charts`, `./widgets`, `./primitives`, `./utils`); passes `publint
   --strict` and are-the-types-wrong (`node16` profile). Added `"type": "commonjs"` and
   `./package.json` to `exports`.
-- `"use client"` is now the very first statement of every built file (CJS code splitting used to push
-  it out of the directive prologue), so the components work from Next.js App Router server
-  components.
+- `"use client"` is now the very first statement of every client entry's built file (CJS code
+  splitting used to push it out of the directive prologue), so the components work from Next.js App
+  Router server components.
+- `./utils` and `./primitives` are built without `"use client"` and without React, so Server
+  Components can call them. `useAnimation`, `useSpring` and `useAnimationLoop` moved out of `./utils`
+  to the package root (breaking for `./utils` imports of those hooks).
 - The published file list is declared through `files` (the `.npmignore` is gone); the package ships
   `dist`, the CanvasKit runtime, the default font, the `copy-wasm` CLI and the docs only.
 
@@ -54,6 +57,9 @@ to `PathBuilder`.
   CanvasKit's built-in monospace font). The font is fetched in parallel with CanvasKit, cached per
   URL, and a failed download or undecodable file falls back to the built-in font with one warning
   instead of blocking rendering.
+- Text in the loaded font is shaped (HarfBuzz via CanvasKit's paragraph API): kerned, with
+  fractional advances, instead of whole-pixel per-glyph advances. Shaped runs are cached per size
+  and string; `measureText` returns the shaped width.
 
 ### Rendering core
 
@@ -102,7 +108,8 @@ to `PathBuilder`.
   keeps the value); line, area and scatter x labels sit just under the axis, centred on their
   tick; line, area and candlestick category / date labels are thinned to every Nth label at full
   width (ellipsized only as a last resort); scatter axis titles no longer collide with tick labels; slider and range
-  slider value labels no longer overlap their thumbs.
+  slider value labels no longer overlap their thumbs; range slider labels of close thumbs are pushed
+  apart (or combined into one "a – b" label when both do not fit), horizontally and vertically.
 - Slider, range slider and knob snap to the step grid counted from `min` (min = 1, step = 2 gives
   1, 3, 5, ...) without floating-point error; `roundToStep` gained an optional `min` argument.
 - Knob pointer mapping matches where the indicator is drawn for any start / end angle.

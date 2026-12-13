@@ -11,6 +11,7 @@ import {
 
 // Types only - we load the actual library dynamically
 import type { CanvasKit, Typeface } from "canvaskit-wasm"
+import { registerShapingFont } from "./internal/shaping"
 
 // Default CanvasKit path - can be overridden via props
 const DEFAULT_CANVASKIT_PATH = "/wasm/canvaskit/"
@@ -116,6 +117,11 @@ async function loadTypeface(
     const typeface = ck.Typeface.MakeTypefaceFromData(data)
     if (!typeface) throw new Error("CanvasKit could not decode the font data")
     typefaceCache.set(fontUrl, typeface)
+    try {
+      registerShapingFont(ck, typeface, data)
+    } catch (err) {
+      console.warn("[Skia] Text shaping unavailable; text is drawn without kerning:", err)
+    }
     return typeface
   } catch (err) {
     if (fontDataCache.get(fontUrl) === fontData) fontDataCache.delete(fontUrl)

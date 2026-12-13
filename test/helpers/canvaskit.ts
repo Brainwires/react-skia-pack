@@ -5,6 +5,7 @@ import path from "node:path"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import type { CanvasKit, Typeface } from "canvaskit-wasm"
+import { registerShapingFont } from "../../src/internal/shaping"
 
 const require = createRequire(import.meta.url)
 
@@ -36,11 +37,13 @@ export interface TestTypeface {
   source: string
 }
 
+/** Loads a font file and registers it for shaping, as SkiaProvider does. */
 function typefaceFromFile(ck: CanvasKit, file: string): Typeface | null {
   const data = fs.readFileSync(file)
-  return ck.Typeface.MakeTypefaceFromData(
-    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
-  )
+  const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
+  const typeface = ck.Typeface.MakeTypefaceFromData(buffer)
+  if (typeface) registerShapingFont(ck, typeface, buffer)
+  return typeface
 }
 
 /** The bundled Inter typeface, regardless of TEST_FONT (for tests that check real text metrics). */

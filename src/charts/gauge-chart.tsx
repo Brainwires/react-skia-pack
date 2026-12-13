@@ -12,7 +12,8 @@ import {
 import { drawArcRing, drawLine } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
 import { textWidth } from "../internal/text-width"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { degreesToRadians } from "../utils/math"
 import { polarToCartesian, lerp } from "../utils/geometry"
 

@@ -1,7 +1,7 @@
 // Knob pointer -> angle mapping (pure function used by SkiaKnob's angular /
 // hybrid modes). Angles are Skia degrees: 0 = 3 o'clock, clockwise.
 import { describe, expect, it } from "vitest"
-import { pointerToKnobAngle, snapToStep, valueToRatio } from "../src/widgets/widget-utils"
+import { pointerToKnobAngle, separateLabels, snapToStep, valueToRatio } from "../src/widgets/widget-utils"
 
 const dirOf = (deg: number): [number, number] => [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]
 
@@ -55,5 +55,23 @@ describe("widget helpers", () => {
     expect(snapToStep(0.1 + 0.2, 0.1, 0, 1)).toBe(0.3)
     // reversed bounds behave like [min(min,max), max(min,max)]
     expect(snapToStep(4, 2, 9, 1)).toBe(5)
+  })
+
+  it("separateLabels leaves distant labels on their anchors (clamped inside the bounds)", () => {
+    expect(separateLabels(50, 10, 150, 10, 4, 0, 200)).toEqual([50, 150])
+    expect(separateLabels(2, 10, 150, 10, 4, 0, 200)).toEqual([10, 150])
+  })
+
+  it("separateLabels pushes close labels apart around their midpoint and back inside", () => {
+    expect(separateLabels(100, 10, 102, 10, 4, 0, 200)).toEqual([89, 113])
+    // At the right edge the pair shifts left
+    expect(separateLabels(199, 10, 200, 10, 4, 0, 200)).toEqual([166, 190])
+    // At the left edge it shifts right
+    expect(separateLabels(0, 10, 0, 10, 4, 0, 200)).toEqual([10, 34])
+  })
+
+  it("separateLabels returns null when both labels cannot fit", () => {
+    expect(separateLabels(20, 10, 22, 10, 4, 0, 43)).toBeNull()
+    expect(separateLabels(20, 10, 22, 10, 4, 0, 44)).toEqual([10, 34])
   })
 })

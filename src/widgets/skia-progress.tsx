@@ -6,7 +6,8 @@ import { SkiaCanvas } from "../skia-canvas"
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawRoundedRect } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { DEFAULT_ACCENT } from "./widget-utils"
 
 const formatPercent = (v: number): string => `${Math.round(v)}%`

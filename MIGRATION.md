@@ -12,6 +12,8 @@ change and layouts that depend on text width may shift (see "Default font: Inter
 
 If you write custom `onDraw` callbacks, or use `@brainwires/react-skia-pack/primitives`, read the
 CanvasKit 0.42 section too.
+If you import `useAnimation`, `useSpring` or `useAnimationLoop` from `@brainwires/react-skia-pack/utils`,
+import them from the package root instead (see "Animation hooks moved out of `./utils`").
 
 ## Requirements
 
@@ -184,6 +186,21 @@ the bundled Inter Regular (SIL OFL 1.1) from `${wasmPath}Inter-Regular.ttf`, so:
 - **Keep the old look** with `<SkiaProvider fontUrl={null}>`, which skips the download and uses
   CanvasKit's built-in monospace font as in 1.x. Any other TTF / OTF / WOFF / WOFF2 works via
   `fontUrl="/fonts/YourFont.ttf"`.
+
+## Animation hooks moved out of `./utils`
+
+`@brainwires/react-skia-pack/utils` (and `/primitives`) no longer import React or carry
+`"use client"`, so Server Components can call them. The React hooks moved to the package root:
+
+```tsx
+// 1.x
+import { useAnimation, useSpring, useAnimationLoop, easing } from "@brainwires/react-skia-pack/utils"
+// 2.0
+import { useAnimation, useSpring, useAnimationLoop } from "@brainwires/react-skia-pack"
+import { easing } from "@brainwires/react-skia-pack/utils"
+```
+
+Imports from the package root are unchanged.
 
 ## Components and hooks now require `<SkiaProvider>`
 

@@ -12,12 +12,14 @@ import { clamp } from "../utils/geometry"
 import { drawRoundedRect } from "../primitives/shapes"
 import { drawText, createFont, getFontMetrics } from "../primitives/text"
 import { textWidth } from "../internal/text-width"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { keyToDirection, directionToValue } from "../utils/interaction"
 import {
   DEFAULT_ACCENT,
   drawFocusRingCircle,
   formatInteger,
+  separateLabels,
   overlayStyle,
   snapToStep,
   valueToRatio
@@ -65,6 +67,8 @@ const DEFAULT_THUMB_LABELS: [string, string] = ["Minimum", "Maximum"]
 const VALUE_FONT_SIZE = 11
 /** Gap between the thumb (or its focus ring) and the value label above it. */
 const VALUE_LABEL_GAP = 4
+/** Minimum space between the start and end value labels. */
+const VALUE_LABEL_SPACING = 8
 /** Height reserved above the thumbs for a horizontal value label (ascent + descent of an 11px font). */
 const VALUE_LABEL_HEIGHT = Math.ceil(VALUE_FONT_SIZE * 1.25)
 
@@ -387,17 +391,35 @@ export function SkiaRangeSlider({
           textPaint.setAntiAlias(true)
 
           // Each label clears its own thumb (and focus ring), kept inside the canvas
-          const drawValueLabel = (thumb: "start" | "end", val: number, pos: number, scale: number) => {
-            const text = format(val)
+          const labelBaseline = (thumb: "start" | "end", scale: number) => {
             const ring = focusVisible && focusedThumb === thumb && !disabled ? 3 : 0
             const thumbTop = centerY - thumbRadius * scale - ring
-            const baseline = Math.max(metrics.ascent, thumbTop - VALUE_LABEL_GAP - metrics.descent)
-            const halfWidth = textWidth(ck, text, font, 6.5) / 2
-            const labelX = Math.max(halfWidth, Math.min(w - halfWidth, pos))
-            drawText(canvas, ck, text, labelX, baseline, font, textPaint, "center")
+            return Math.max(metrics.ascent, thumbTop - VALUE_LABEL_GAP - metrics.descent)
           }
-          drawValueLabel("start", animatedStart, startPos, startScale)
-          drawValueLabel("end", animatedEnd, endPos, endScale)
+          const startText = format(animatedStart)
+          const endText = format(animatedEnd)
+          const startHalf = textWidth(ck, startText, font, 6.5) / 2
+          const endHalf = textWidth(ck, endText, font, 6.5) / 2
+          const startBaseline = labelBaseline("start", startScale)
+          const endBaseline = labelBaseline("end", endScale)
+          const startFirst = startPos <= endPos
+          const placed = startFirst
+            ? separateLabels(startPos, startHalf, endPos, endHalf, VALUE_LABEL_SPACING, 0, w)
+            : separateLabels(endPos, endHalf, startPos, startHalf, VALUE_LABEL_SPACING, 0, w)
+          if (placed) {
+            const [startX, endX] = startFirst ? placed : [placed[1], placed[0]]
+            // Labels pushed off their thumbs share the higher baseline
+            const displaced = startX !== clamp(startPos, startHalf, w - startHalf) || endX !== clamp(endPos, endHalf, w - endHalf)
+            const shared = Math.min(startBaseline, endBaseline)
+            drawText(canvas, ck, startText, startX, displaced ? shared : startBaseline, font, textPaint, "center")
+            drawText(canvas, ck, endText, endX, displaced ? shared : endBaseline, font, textPaint, "center")
+          } else {
+            // Too close to label separately: one combined label between the thumbs
+            const text = `${startText} – ${endText}`
+            const half = textWidth(ck, text, font, 6.5) / 2
+            const x = clamp((startPos + endPos) / 2, Math.min(half, w / 2), Math.max(w - half, w / 2))
+            drawText(canvas, ck, text, x, Math.min(startBaseline, endBaseline), font, textPaint, "center")
+          }
 
           font.delete()
           textPaint.delete()
@@ -431,13 +453,30 @@ export function SkiaRangeSlider({
 
         // Draw value labels
         if (showValues) {
-          const font = createFont(ck, typeface, 11)
+          const font = createFont(ck, typeface, VALUE_FONT_SIZE)
+          const metrics = getFontMetrics(font)
           const textPaint = new ck.Paint()
           textPaint.setColor(createColor(ck, theme.text))
           textPaint.setAntiAlias(true)
 
-          drawText(canvas, ck, format(animatedStart), centerX + 20, startPos + 4, font, textPaint, "left")
-          drawText(canvas, ck, format(animatedEnd), centerX + 20, endPos + 4, font, textPaint, "left")
+          // Labels sit beside their thumbs, pushed apart (or combined) when the thumbs are close
+          const half = (metrics.ascent + metrics.descent) / 2
+          const toBaseline = (center: number) => center + (metrics.ascent - metrics.descent) / 2
+          const startText = format(animatedStart)
+          const endText = format(animatedEnd)
+          const labelX = centerX + 20
+          const startFirst = startPos <= endPos
+          const placed = startFirst
+            ? separateLabels(startPos, half, endPos, half, VALUE_LABEL_SPACING / 2, 0, h)
+            : separateLabels(endPos, half, startPos, half, VALUE_LABEL_SPACING / 2, 0, h)
+          if (placed) {
+            const [startY, endY] = startFirst ? placed : [placed[1], placed[0]]
+            drawText(canvas, ck, startText, labelX, toBaseline(startY), font, textPaint, "left")
+            drawText(canvas, ck, endText, labelX, toBaseline(endY), font, textPaint, "left")
+          } else {
+            const y = clamp((startPos + endPos) / 2, Math.min(half, h / 2), Math.max(h - half, h / 2))
+            drawText(canvas, ck, `${startText} – ${endText}`, labelX, toBaseline(y), font, textPaint, "left")
+          }
 
           font.delete()
           textPaint.delete()

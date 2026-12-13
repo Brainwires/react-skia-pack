@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { captured, resetCaptured, type CapturedCanvas } from "./helpers/canvas-stubs"
 import { getCanvasKit, loadBundledTypeface, loadTestTypeface } from "./helpers/canvaskit"
 import { runDraw, type DrawResult } from "./helpers/draw"
+import { measureText } from "../src/primitives/text"
 import type { Typeface } from "canvaskit-wasm"
 
 vi.mock("../src/skia-canvas", () => import("./helpers/canvas-stubs"))
@@ -276,5 +277,44 @@ describe("widget layout", () => {
       // Room below for the largest (pressed: 1.15x, plus 3px focus ring) thumb
       expect(cy + radius * 1.15 + 3).toBeLessThanOrEqual(40)
     }
+  })
+  it("RangeSlider labels of close thumbs are pushed apart, not overlapped", () => {
+    for (const value of [[50, 52], [0, 1], [99, 100]]) {
+      const r = render(W.SkiaRangeSlider, { value, onChange: noop, width: 280, height: 40, showValues: true }, inter)
+      const frame = r.frames.find((f) => f.state === 0)!
+      const draws = frame.calls.filter((c) => c.method === "drawTextBlob")
+      expect(frame.texts).toEqual(value.map(String))
+      const font = new ck.Font(inter, 11)
+      const boxes = frame.texts.map((text, i) => {
+        const width = measureText(ck, text, font)
+        const x = draws[i].args[1] as number // drawn left edge
+        return { left: x, right: x + width }
+      })
+      font.delete()
+      expect(boxes[0].right).toBeLessThan(boxes[1].left)
+      expect(boxes[0].left).toBeGreaterThanOrEqual(0)
+      expect(boxes[1].right).toBeLessThanOrEqual(280)
+      // Both labels on one baseline
+      expect(draws[0].args[2]).toBe(draws[1].args[2])
+    }
+  })
+  it("RangeSlider combines the labels when the canvas is too narrow for both", () => {
+    const r = render(W.SkiaRangeSlider, { value: [1000, 1001], min: 0, max: 2000, onChange: noop, width: 50, height: 40, showValues: true }, inter)
+    const frame = r.frames.find((f) => f.state === 0)!
+    expect(frame.texts).toEqual(["1000 – 1001"])
+  })
+  it("vertical RangeSlider labels of close thumbs do not overlap", () => {
+    const r = render(
+      W.SkiaRangeSlider,
+      { value: [50, 51], orientation: "vertical", width: 60, height: 200, onChange: noop, showValues: true },
+      inter
+    )
+    const frame = r.frames.find((f) => f.state === 0)!
+    const ys = frame.calls.filter((c) => c.method === "drawTextBlob").map((c) => c.args[2] as number)
+    expect(ys).toHaveLength(2)
+    const font = new ck.Font(inter, 11)
+    const { ascent, descent } = font.getMetrics()
+    font.delete()
+    expect(Math.abs(ys[0] - ys[1])).toBeGreaterThanOrEqual(descent - ascent)
   })
 })

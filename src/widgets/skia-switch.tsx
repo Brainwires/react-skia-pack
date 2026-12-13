@@ -9,7 +9,7 @@ import {
 } from "../skia-interactive-canvas"
 import { createColor, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawRoundedRect } from "../primitives/shapes"
-import { useSpring } from "../utils/animation"
+import { useSpring } from "../utils/animation-hooks"
 import { DEFAULT_ACCENT, drawFocusRingRect, useFocusVisible } from "./widget-utils"
 
 export interface SkiaSwitchProps {

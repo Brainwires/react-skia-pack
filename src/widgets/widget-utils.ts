@@ -177,3 +177,40 @@ export function overlayStyle(x: number, y: number, w: number, h: number): CSSPro
     background: "transparent"
   }
 }
+
+/**
+ * Places two labels centred near `a` and `b` (a <= b) along one axis so they
+ * do not overlap and stay inside [lo, hi]. `aHalf` / `bHalf` are the labels'
+ * half extents along that axis. When they are too close they are pushed apart
+ * around their midpoint; returns null when both cannot fit with `gap` between
+ * them, in which case the caller should draw a single combined label.
+ */
+export function separateLabels(
+  a: number,
+  aHalf: number,
+  b: number,
+  bHalf: number,
+  gap: number,
+  lo: number,
+  hi: number
+): [number, number] | null {
+  if (2 * (aHalf + bHalf) + gap > hi - lo) return null
+  let ca = Math.max(lo + aHalf, Math.min(hi - aHalf, a))
+  let cb = Math.max(lo + bHalf, Math.min(hi - bHalf, b))
+  const minDistance = aHalf + gap + bHalf
+  if (cb - ca < minDistance) {
+    const mid = (ca + cb) / 2
+    ca = mid - minDistance / 2
+    cb = mid + minDistance / 2
+    // Shift the pair back inside the bounds
+    if (ca - aHalf < lo) {
+      cb += lo - (ca - aHalf)
+      ca = lo + aHalf
+    }
+    if (cb + bHalf > hi) {
+      ca -= cb + bHalf - hi
+      cb = hi - bHalf
+    }
+  }
+  return [ca, cb]
+}

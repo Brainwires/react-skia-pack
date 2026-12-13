@@ -12,6 +12,7 @@ import {
   type ColorTuple
 } from "../utils/colors"
 import { formatPercent } from "../utils/scales"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface PieChartDataItem {
   label: string
@@ -138,7 +139,7 @@ export function PieChart({
         textPaint.setColor(createColor(ck, theme.textMuted))
         textPaint.setAntiAlias(true)
 
-        const blob = ck.TextBlob.MakeFromText("No data", font)
+        const blob = makeTextBlob(ck, "No data", font)
         if (blob) {
           canvas.drawTextBlob(blob, w / 2 - 20, h / 2, textPaint)
           blob.delete()
@@ -277,7 +278,7 @@ export function PieChart({
           // fit inside the slice (the legend still shows the percentage).
           const labelWidth = textWidth(ck, label, font, 6)
           if (labelFitsSlice(centerX, centerY, labelX, labelY, labelWidth, LABEL_HALF_HEIGHT, innerRadius, radius, startAngle, sweepAngle)) {
-            const blob = ck.TextBlob.MakeFromText(label, font)
+            const blob = makeTextBlob(ck, label, font)
             if (blob) {
               canvas.drawTextBlob(blob, labelX - labelWidth / 2, labelY + 4, textPaint)
               blob.delete()
@@ -311,7 +312,7 @@ export function PieChart({
             dotPaint.setColor(createColor(ck, item.color))
             canvas.drawCircle(legendX + LEGEND_DOT_RADIUS, rowY, LEGEND_DOT_RADIUS, dotPaint)
 
-            const blob = ck.TextBlob.MakeFromText(item.legendText, legendFont)
+            const blob = makeTextBlob(ck, item.legendText, legendFont)
             if (blob) {
               canvas.drawTextBlob(blob, legendX + LEGEND_TEXT_OFFSET, rowY + 4, textPaint)
               blob.delete()

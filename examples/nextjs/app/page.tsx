@@ -4,6 +4,7 @@ const examples = [
   { href: "/charts/bar", title: "Bar Chart", desc: "Vertical and horizontal bars" },
   { href: "/charts/line", title: "Line Chart", desc: "Time-series data visualization" },
   { href: "/charts/pie", title: "Pie Chart", desc: "Part-to-whole relationships" },
+  { href: "/charts/server", title: "Server Component", desc: "Chart and /utils in a page without \"use client\"" },
   { href: "/widgets/slider", title: "Slider", desc: "Interactive value selector" },
   { href: "/widgets/knob", title: "Knob", desc: "Rotary control widget" }
 ]

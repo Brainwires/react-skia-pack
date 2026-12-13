@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { shapedSourceText } from "../../src/internal/shaping"
 import type { CanvasKit, Typeface } from "canvaskit-wasm"
 import { createTracker, instrumentCanvas, instrumentCanvasKit, type CanvasCall, type FactoryCall } from "./instrument"
 
@@ -50,9 +51,13 @@ export function runDraw(
     created: Object.values(tracker.counts).reduce((a, b) => a + b, 0),
     calls,
     factoryCalls: tracker.factoryCalls,
-    texts: tracker.factoryCalls
-      .filter((c) => c.kind === "TextBlob" && c.method === "MakeFromText")
-      .map((c) => String(c.args[0])),
+    texts: tracker.factoryCalls.flatMap((c) => {
+      if (c.kind !== "TextBlob") return []
+      if (c.method === "MakeFromText") return [String(c.args[0])]
+      // Shaped (kerned) text: glyph IDs, mapped back to the text they came from
+      if (c.method === "MakeFromRSXformGlyphs") return [shapedSourceText(c.args[0] as Uint16Array) ?? ""]
+      return []
+    }),
     width,
     height
   }

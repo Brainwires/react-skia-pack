@@ -77,9 +77,14 @@ npm install --save-dev canvaskit-wasm@^0.42.0
 
 ### Next.js (App Router)
 
-All components are client components: every module in the package starts with `"use client"`, so you can
-import them directly from Server Components such as `app/layout.tsx`. Anything that passes callbacks
-(e.g. `onDraw`, `onChange`) must itself live in a `"use client"` file.
+The root entry, `./charts` and `./widgets` are client components: their built files start with
+`"use client"`, so you can render them directly from Server Components such as `app/layout.tsx`, as long
+as every prop is serializable. Anything that passes callbacks (e.g. `onDraw`, `onChange`, `formatValue`)
+must itself live in a `"use client"` file.
+
+`./utils` and `./primitives` have no React dependency and no `"use client"` marker, so Server Components
+can call them while rendering (scales, number formatting, colors). The React animation hooks
+(`useAnimation`, `useSpring`, `useAnimationLoop`) are exported from the package root.
 
 ## Quick Start
 
@@ -338,10 +343,9 @@ import {
   createColor,
   withAlpha,
 
-  // Animation
+  // Animation (the React hooks useAnimation / useSpring / useAnimationLoop
+  // are exported from the package root)
   easing,
-  useAnimation,
-  useSpring,
   createAnimation,
 
   // Math
@@ -397,6 +401,11 @@ To use another font, pass its URL; to skip the download entirely, pass `null`:
 
 The typeface is loaded once per URL and shared by every provider on the page. If it cannot be fetched
 or decoded, text still renders with the built-in monospace font and one `console.warn` explains why.
+
+Text in a font loaded through `fontUrl` is shaped with HarfBuzz (CanvasKit's paragraph shaper), so it
+is kerned and positioned at fractional advances; `measureText` and the `drawText` family use the shaped
+widths. Shaped runs are cached per font size and string. Typefaces you create yourself and pass to
+`createFont` are drawn unshaped.
 
 ### Serving WASM Files
 

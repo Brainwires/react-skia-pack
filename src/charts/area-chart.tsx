@@ -21,6 +21,7 @@ import {
   withAlpha,
   type ColorTuple
 } from "../utils/colors"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface AreaChartDataPoint {
   x: number | string
@@ -215,7 +216,7 @@ export function AreaChart({
       yTicks.forEach((tick) => {
         const y = scaleValue(yScale, tick)
         const label = formatYLabel(tick)
-        const blob = ck.TextBlob.MakeFromText(label, font)
+        const blob = makeTextBlob(ck, label, font)
         if (blob) {
           canvas.drawTextBlob(blob, 5, y + 3, textPaint)
           blob.delete()
@@ -386,7 +387,7 @@ export function AreaChart({
 
           canvas.drawCircle(legendX + 5, legendY, 4, dotPaint)
 
-          const blob = ck.TextBlob.MakeFromText(s.name, font)
+          const blob = makeTextBlob(ck, s.name, font)
           if (blob) {
             canvas.drawTextBlob(blob, legendX + 12, legendY + 4, textPaint)
             blob.delete()

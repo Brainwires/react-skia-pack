@@ -10,7 +10,8 @@ import {
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawArcRing, drawLine } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { degreesToRadians } from "../utils/math"
 import { clamp, polarToCartesian } from "../utils/geometry"
 import {

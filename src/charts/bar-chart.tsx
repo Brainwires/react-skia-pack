@@ -17,6 +17,7 @@ import {
   type ColorTuple
 } from "../utils/colors"
 import { textWidth } from "../internal/text-width"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface BarChartDataItem {
   label: string
@@ -137,7 +138,7 @@ export function BarChart({
 
         const emptyFont = new ck.Font(typeface, 14)
         const message = "No data available"
-        const blob = ck.TextBlob.MakeFromText(message, emptyFont)
+        const blob = makeTextBlob(ck, message, emptyFont)
         if (blob) {
           // Center the text
           canvas.drawTextBlob(blob, w / 2 - 45, h / 2, textPaint)
@@ -234,7 +235,7 @@ export function BarChart({
           x = 5
           y = pos + 3
         }
-        const blob = ck.TextBlob.MakeFromText(label, font)
+        const blob = makeTextBlob(ck, label, font)
         if (blob) {
           canvas.drawTextBlob(blob, x, y, textPaint)
           blob.delete()
@@ -288,7 +289,7 @@ export function BarChart({
         }
 
         // Draw category label
-        const labelBlob = ck.TextBlob.MakeFromText(item.label, font)
+        const labelBlob = makeTextBlob(ck, item.label, font)
         if (labelBlob) {
           if (horizontal) {
             // Draw label to the left of the bar, with padding for readability
@@ -324,7 +325,7 @@ export function BarChart({
         // Draw value on bar
         if (showValues && hasValue) {
           const valueLabel = formatValue(item.value)
-          const valueBlob = ck.TextBlob.MakeFromText(valueLabel, font)
+          const valueBlob = makeTextBlob(ck, valueLabel, font)
           if (valueBlob) {
             const valuePaint = new ck.Paint()
             valuePaint.setColor(createColor(ck, theme.text))

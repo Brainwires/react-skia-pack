@@ -20,6 +20,7 @@ import {
   type ColorTuple
 } from "../utils/colors"
 import { drawText, drawRotatedText, truncateText } from "../primitives/text"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface LineChartDataPoint {
   x: number | string | Date
@@ -243,7 +244,7 @@ export function LineChart({
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
           const label = formatYLabel(tick)
-          const blob = ck.TextBlob.MakeFromText(label, font)
+          const blob = makeTextBlob(ck, label, font)
           if (blob) {
             canvas.drawTextBlob(blob, yLabelX, y + 3, textPaint)
             blob.delete()
@@ -328,7 +329,7 @@ export function LineChart({
 
           canvas.drawCircle(legendX + 5, legendY + 5, 4, dotPaint)
 
-          const blob = ck.TextBlob.MakeFromText(series.name, font)
+          const blob = makeTextBlob(ck, series.name, font)
           if (blob) {
             canvas.drawTextBlob(blob, legendX + 15, legendY + 9, textPaint)
             blob.delete()

@@ -12,7 +12,8 @@ import { clamp } from "../utils/geometry"
 import { drawRoundedRect } from "../primitives/shapes"
 import { drawText, createFont, getFontMetrics } from "../primitives/text"
 import { textWidth } from "../internal/text-width"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { keyToDirection, directionToValue } from "../utils/interaction"
 import {
   DEFAULT_ACCENT,

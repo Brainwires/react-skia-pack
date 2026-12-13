@@ -1,5 +1,5 @@
 /**
- * TEST PAGE: renders 24 charts + 4 widgets (28 canvases) on one page so the
+ * TEST PAGE: renders 24 charts + 6 widgets (30 canvases) on one page so the
  * WebGL context budget (SkiaProvider `maxWebGLContexts`, default 8) and the
  * software fallback can be exercised, plus a button that simulates a WebGL
  * context loss. Not part of the dashboard demo.
@@ -24,7 +24,7 @@ import {
   FunnelChart,
   TreemapChart
 } from "@brainwires/react-skia-pack/charts"
-import { SkiaSlider, SkiaSwitch, SkiaKnob, SkiaProgress } from "@brainwires/react-skia-pack/widgets"
+import { SkiaSlider, SkiaSwitch, SkiaKnob, SkiaProgress, SkiaRangeSlider } from "@brainwires/react-skia-pack/widgets"
 import "./stress.css"
 
 const W = 300
@@ -166,6 +166,8 @@ function StressGrid() {
   const [slider, setSlider] = useState(40)
   const [on, setOn] = useState(true)
   const [knob, setKnob] = useState(60)
+  // Close thumbs: the value labels must be pushed apart, not overlap
+  const [range, setRange] = useState<[number, number]>([48, 51])
 
   return (
     <div className="stress-grid">
@@ -251,7 +253,7 @@ function StressGrid() {
         <TreemapChart data={treemap} width={W} height={H} showLabels />
       </Card>
 
-      {/* 4 widgets */}
+      {/* 6 widgets */}
       <Card title="W1. Slider">
         <SkiaSlider value={slider} onChange={setSlider} width={W - 20} height={40} showValue aria-label="Test slider" />
       </Card>
@@ -263,6 +265,12 @@ function StressGrid() {
       </Card>
       <Card title="W4. Progress">
         <SkiaProgress value={slider} width={W - 20} height={12} />
+      </Card>
+      <Card title="W5. Range (close thumbs)">
+        <SkiaRangeSlider value={range} onChange={setRange} width={W - 20} height={44} showValues aria-label="Test range" />
+      </Card>
+      <Card title="W6. Range (vertical)">
+        <SkiaRangeSlider value={range} onChange={setRange} orientation="vertical" width={80} height={H - 20} showValues aria-label="Test vertical range" />
       </Card>
     </div>
   )
@@ -276,7 +284,7 @@ export default function StressPage() {
         <div className="test-banner" role="note">
           <h1>TEST PAGE: WebGL budget stress test</h1>
           <p>
-            28 canvases (24 charts + 4 widgets) on one page. renderer=<code>{renderer}</code>, maxWebGLContexts=
+            30 canvases (24 charts + 6 widgets) on one page. renderer=<code>{renderer}</code>, maxWebGLContexts=
             <code>{max ?? "default (8)"}</code>. Change with <code>?renderer=auto|webgl|software&amp;max=N</code>.
             Not part of the dashboard demo. <a href="/">Back to dashboard</a>
           </p>

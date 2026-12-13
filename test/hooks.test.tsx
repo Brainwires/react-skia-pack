@@ -3,7 +3,8 @@
 // provider, and the shared dark-theme MutationObserver.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, renderHook } from "@testing-library/react"
-import { easing, useAnimation } from "../src/utils/animation"
+import { easing } from "../src/utils/animation"
+import { useAnimation } from "../src/utils/animation-hooks"
 import { useSkia } from "../src/skia-provider"
 import { useIsDarkTheme } from "../src/internal/theme-store"
 
