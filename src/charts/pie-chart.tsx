@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
 import {
   getSeriesColor,
   createColor,
@@ -11,6 +12,7 @@ import {
   type ColorTuple
 } from "../utils/colors"
 import { formatPercent } from "../utils/scales"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface PieChartDataItem {
   label: string
@@ -28,6 +30,72 @@ export interface PieChartProps {
   showLabels?: boolean
   showLegend?: boolean
   showPercentages?: boolean
+  /** Accessible label for the canvas. Defaults to "Pie chart" (or "Donut chart"). */
+  "aria-label"?: string
+}
+
+const LEGEND_FONT_SIZE = 11
+/** Height of one legend row. */
+const LEGEND_ROW_HEIGHT = 18
+/** Space around the legend block (canvas edges and pie). */
+const LEGEND_MARGIN = 6
+/** Gap between two legend items on a row. */
+const LEGEND_ITEM_GAP = 14
+const LEGEND_DOT_RADIUS = 5
+/** Text starts this far right of an item's left edge (dot + gap). */
+const LEGEND_TEXT_OFFSET = 2 * LEGEND_DOT_RADIUS + 6
+
+/**
+ * Half the height of an in-slice label's box: the 11px label is drawn with its
+ * baseline 4px below the label point, so digits / capitals span about +-4px.
+ */
+const LABEL_HALF_HEIGHT = 4.5
+/** Clearance between an in-slice label and the slice edges. */
+const LABEL_PADDING = 1
+
+/**
+ * Whether a `width` x (2 * halfHeight) box centred on (x, y) lies inside the
+ * slice (annulus sector when innerRadius > 0) that starts at `start` and sweeps
+ * `sweep` radians, with LABEL_PADDING clearance from the arcs. Corners are
+ * checked against the radii and the angular span, plus the edge midpoints
+ * against the straight slice edges.
+ */
+function labelFitsSlice(
+  cx: number,
+  cy: number,
+  x: number,
+  y: number,
+  width: number,
+  halfHeight: number,
+  innerRadius: number,
+  radius: number,
+  start: number,
+  sweep: number
+): boolean {
+  const halfW = width / 2 + LABEL_PADDING
+  const halfH = halfHeight + LABEL_PADDING
+  const points: Array<[number, number]> = [
+    [x - halfW, y - halfH],
+    [x + halfW, y - halfH],
+    [x - halfW, y + halfH],
+    [x + halfW, y + halfH],
+    [x, y - halfH],
+    [x, y + halfH],
+    [x - halfW, y],
+    [x + halfW, y]
+  ]
+  const fullCircle = sweep >= Math.PI * 2 - 1e-9
+  for (const [px, py] of points) {
+    const dx = px - cx
+    const dy = py - cy
+    const dist = Math.hypot(dx, dy)
+    if (dist > radius || (innerRadius > 0 && dist < innerRadius)) return false
+    if (fullCircle) continue
+    let rel = (Math.atan2(dy, dx) - start) % (Math.PI * 2)
+    if (rel < 0) rel += Math.PI * 2
+    if (rel > sweep) return false
+  }
+  return true
 }
 
 export function PieChart({
@@ -39,18 +107,21 @@ export function PieChart({
   donutRatio = 0.5,
   showLabels = true,
   showLegend = true,
-  showPercentages = true
+  showPercentages = true,
+  "aria-label": ariaLabel
 }: PieChartProps) {
   // Add colors and calculate percentages
   const processedData = useMemo(() => {
-    const total = data.reduce((sum, item) => sum + item.value, 0)
-    return data
-      .filter((item) => item.value > 0)
-      .map((item, i) => ({
-        ...item,
-        color: item.color || getSeriesColor(i),
-        percentage: total > 0 ? item.value / total : 0
-      }))
+    // Only positive, finite values form slices; the total is computed from the
+    // same filtered set so percentages always sum to 100%.
+    const slices = data.filter((item) => Number.isFinite(item.value) && item.value > 0)
+    const total = slices.reduce((sum, item) => sum + item.value, 0)
+    if (!(total > 0) || !Number.isFinite(total)) return []
+    return slices.map((item, i) => ({
+      ...item,
+      color: item.color || getSeriesColor(i),
+      percentage: item.value / total
+    }))
   }, [data])
 
   const draw = useCallback(
@@ -68,7 +139,7 @@ export function PieChart({
         textPaint.setColor(createColor(ck, theme.textMuted))
         textPaint.setAntiAlias(true)
 
-        const blob = ck.TextBlob.MakeFromText("No data", font)
+        const blob = makeTextBlob(ck, "No data", font)
         if (blob) {
           canvas.drawTextBlob(blob, w / 2 - 20, h / 2, textPaint)
           blob.delete()
@@ -78,11 +149,33 @@ export function PieChart({
         return
       }
 
+      // Legend layout: items wrap into as many centred rows as needed, and
+      // the pie gets whatever height the rows leave.
+      const legendFont = showLegend ? new ck.Font(typeface, LEGEND_FONT_SIZE) : null
+      const legendRows: Array<{ items: Array<(typeof processedData)[number] & { legendText: string; width: number }>; width: number }> = []
+      if (legendFont) {
+        const maxRowWidth = Math.max(0, w - 2 * LEGEND_MARGIN)
+        for (const item of processedData) {
+          const legendText = showPercentages
+            ? `${item.label} (${formatPercent(item.percentage, 0)})`
+            : item.label
+          // dot + gap + measured text
+          const width = LEGEND_TEXT_OFFSET + textWidth(ck, legendText, legendFont, 7)
+          const row = legendRows[legendRows.length - 1]
+          if (row && row.width + LEGEND_ITEM_GAP + width <= maxRowWidth) {
+            row.items.push({ ...item, legendText, width })
+            row.width += LEGEND_ITEM_GAP + width
+          } else {
+            legendRows.push({ items: [{ ...item, legendText, width }], width })
+          }
+        }
+      }
+      const legendHeight = legendRows.length > 0 ? legendRows.length * LEGEND_ROW_HEIGHT + 2 * LEGEND_MARGIN : 0
+
       // Calculate pie dimensions
-      const legendHeight = showLegend ? 50 : 0
       const centerX = w / 2
-      const centerY = (h - legendHeight) / 2
-      const radius = Math.min(centerX, centerY) * 0.8
+      const centerY = Math.max(0, h - legendHeight) / 2
+      const radius = Math.max(0, Math.min(centerX, centerY) * 0.8)
       const innerRadius = donut ? radius * donutRatio : 0
 
       // Draw slices
@@ -97,15 +190,15 @@ export function PieChart({
         slicePaint.setAntiAlias(true)
 
         // Create arc path
-        const path = new ck.Path()
+        const pathBuilder = new ck.PathBuilder()
 
         if (donut) {
           // Outer arc
-          path.moveTo(
+          pathBuilder.moveTo(
             centerX + radius * Math.cos(startAngle),
             centerY + radius * Math.sin(startAngle)
           )
-          path.arcToOval(
+          pathBuilder.arcToOval(
             ck.LTRBRect(
               centerX - radius,
               centerY - radius,
@@ -119,13 +212,13 @@ export function PieChart({
 
           // Line to inner arc
           const endAngle = startAngle + sweepAngle
-          path.lineTo(
+          pathBuilder.lineTo(
             centerX + innerRadius * Math.cos(endAngle),
             centerY + innerRadius * Math.sin(endAngle)
           )
 
           // Inner arc (reverse direction)
-          path.arcToOval(
+          pathBuilder.arcToOval(
             ck.LTRBRect(
               centerX - innerRadius,
               centerY - innerRadius,
@@ -137,15 +230,15 @@ export function PieChart({
             false
           )
 
-          path.close()
+          pathBuilder.close()
         } else {
           // Simple pie slice
-          path.moveTo(centerX, centerY)
-          path.lineTo(
+          pathBuilder.moveTo(centerX, centerY)
+          pathBuilder.lineTo(
             centerX + radius * Math.cos(startAngle),
             centerY + radius * Math.sin(startAngle)
           )
-          path.arcToOval(
+          pathBuilder.arcToOval(
             ck.LTRBRect(
               centerX - radius,
               centerY - radius,
@@ -156,9 +249,10 @@ export function PieChart({
             (sweepAngle * 180) / Math.PI,
             false
           )
-          path.close()
+          pathBuilder.close()
         }
 
+        const path = pathBuilder.detachAndDelete()
         canvas.drawPath(path, slicePaint)
 
         // Draw label
@@ -180,10 +274,15 @@ export function PieChart({
             ? formatPercent(item.percentage, 0)
             : item.label
 
-          const blob = ck.TextBlob.MakeFromText(label, font)
-          if (blob) {
-            canvas.drawTextBlob(blob, labelX - 12, labelY + 4, textPaint)
-            blob.delete()
+          // Centre on the measured width; skip the label when its box does not
+          // fit inside the slice (the legend still shows the percentage).
+          const labelWidth = textWidth(ck, label, font, 6)
+          if (labelFitsSlice(centerX, centerY, labelX, labelY, labelWidth, LABEL_HALF_HEIGHT, innerRadius, radius, startAngle, sweepAngle)) {
+            const blob = makeTextBlob(ck, label, font)
+            if (blob) {
+              canvas.drawTextBlob(blob, labelX - labelWidth / 2, labelY + 4, textPaint)
+              blob.delete()
+            }
           }
 
           font.delete()
@@ -197,46 +296,34 @@ export function PieChart({
       })
 
       // Draw legend
-      if (showLegend) {
-        const font = new ck.Font(typeface, 11)
-
+      if (legendFont) {
         const textPaint = new ck.Paint()
         textPaint.setColor(createColor(ck, theme.text))
         textPaint.setAntiAlias(true)
+        const dotPaint = new ck.Paint()
+        dotPaint.setStyle(ck.PaintStyle.Fill)
+        dotPaint.setAntiAlias(true)
 
-        // Calculate total legend width to center it
-        const legendItems = processedData.map((item) => {
-          const legendText = showPercentages
-            ? `${item.label} (${formatPercent(item.percentage, 0)})`
-            : item.label
-          // Increased padding: dot (12) + gap (8) + text + spacing (20)
-          return { ...item, legendText, width: 40 + legendText.length * 7 }
-        })
+        legendRows.forEach((row, r) => {
+          // Vertical centre of this row
+          const rowY = h - legendHeight + LEGEND_MARGIN + (r + 0.5) * LEGEND_ROW_HEIGHT
+          let legendX = Math.max(LEGEND_MARGIN, (w - row.width) / 2)
+          for (const item of row.items) {
+            dotPaint.setColor(createColor(ck, item.color))
+            canvas.drawCircle(legendX + LEGEND_DOT_RADIUS, rowY, LEGEND_DOT_RADIUS, dotPaint)
 
-        const totalWidth = legendItems.reduce((sum, item) => sum + item.width, 0)
-        let legendX = Math.max(10, (w - totalWidth) / 2)
-        const legendY = h - 25
-
-        legendItems.forEach((item) => {
-          const dotPaint = new ck.Paint()
-          dotPaint.setColor(createColor(ck, item.color))
-          dotPaint.setStyle(ck.PaintStyle.Fill)
-          dotPaint.setAntiAlias(true)
-
-          canvas.drawCircle(legendX + 6, legendY, 6, dotPaint)
-
-          const blob = ck.TextBlob.MakeFromText(item.legendText, font)
-          if (blob) {
-            canvas.drawTextBlob(blob, legendX + 16, legendY + 4, textPaint)
-            legendX += item.width
-            blob.delete()
+            const blob = makeTextBlob(ck, item.legendText, legendFont)
+            if (blob) {
+              canvas.drawTextBlob(blob, legendX + LEGEND_TEXT_OFFSET, rowY + 4, textPaint)
+              blob.delete()
+            }
+            legendX += item.width + LEGEND_ITEM_GAP
           }
-
-          dotPaint.delete()
         })
 
-        font.delete()
+        dotPaint.delete()
         textPaint.delete()
+        legendFont.delete()
       }
     },
     [processedData, donut, donutRatio, showLabels, showLegend, showPercentages]
@@ -248,6 +335,7 @@ export function PieChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? (donut ? "Donut chart" : "Pie chart")}
     />
   )
 }

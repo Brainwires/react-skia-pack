@@ -19,25 +19,18 @@ export function drawRoundedRect(
   radius: number | [number, number, number, number],
   paint: Paint
 ): void {
-  let radii: number[]
+  // [topLeft, topRight, bottomRight, bottomLeft]; CanvasKit's RRect layout is
+  // [left, top, right, bottom, tlX, tlY, trX, trY, brX, brY, blX, blY].
+  const [tl, tr, br, bl] =
+    typeof radius === "number" ? [radius, radius, radius, radius] : radius
 
-  if (typeof radius === "number") {
-    radii = [radius, radius, radius, radius, radius, radius, radius, radius]
-  } else {
-    // [topLeft, topRight, bottomRight, bottomLeft] -> CanvasKit format
-    radii = [
-      radius[0], radius[0], // top-left
-      radius[1], radius[1], // top-right
-      radius[2], radius[2], // bottom-right
-      radius[3], radius[3]  // bottom-left
-    ]
-  }
-
-  const rrect = ck.RRectXY(
-    ck.LTRBRect(x, y, x + width, y + height),
-    radii[0],
-    radii[1]
-  )
+  const rrect = new Float32Array([
+    x, y, x + width, y + height,
+    tl, tl,
+    tr, tr,
+    br, br,
+    bl, bl
+  ])
 
   canvas.drawRRect(rrect, paint)
 }
@@ -53,38 +46,39 @@ export function drawRoundedRectComplex(
   radii: [number, number, number, number], // [topLeft, topRight, bottomRight, bottomLeft]
   paint: Paint
 ): void {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
 
   const [tl, tr, br, bl] = radii
 
   // Start from top-left, after the corner radius
-  path.moveTo(x + tl, y)
+  builder.moveTo(x + tl, y)
 
   // Top edge and top-right corner
-  path.lineTo(x + width - tr, y)
+  builder.lineTo(x + width - tr, y)
   if (tr > 0) {
-    path.arcToTangent(x + width, y, x + width, y + tr, tr)
+    builder.arcToTangent(x + width, y, x + width, y + tr, tr)
   }
 
   // Right edge and bottom-right corner
-  path.lineTo(x + width, y + height - br)
+  builder.lineTo(x + width, y + height - br)
   if (br > 0) {
-    path.arcToTangent(x + width, y + height, x + width - br, y + height, br)
+    builder.arcToTangent(x + width, y + height, x + width - br, y + height, br)
   }
 
   // Bottom edge and bottom-left corner
-  path.lineTo(x + bl, y + height)
+  builder.lineTo(x + bl, y + height)
   if (bl > 0) {
-    path.arcToTangent(x, y + height, x, y + height - bl, bl)
+    builder.arcToTangent(x, y + height, x, y + height - bl, bl)
   }
 
   // Left edge and top-left corner
-  path.lineTo(x, y + tl)
+  builder.lineTo(x, y + tl)
   if (tl > 0) {
-    path.arcToTangent(x, y, x + tl, y, tl)
+    builder.arcToTangent(x, y, x + tl, y, tl)
   }
 
-  path.close()
+  builder.close()
+  const path = builder.detachAndDelete()
   canvas.drawPath(path, paint)
   path.delete()
 }
@@ -140,17 +134,18 @@ export function drawPolygonFromPoints(
 ): void {
   if (points.length < 2) return
 
-  const path = new ck.Path()
-  path.moveTo(points[0].x, points[0].y)
+  const builder = new ck.PathBuilder()
+  builder.moveTo(points[0].x, points[0].y)
 
   for (let i = 1; i < points.length; i++) {
-    path.lineTo(points[i].x, points[i].y)
+    builder.lineTo(points[i].x, points[i].y)
   }
 
   if (closed) {
-    path.close()
+    builder.close()
   }
 
+  const path = builder.detachAndDelete()
   canvas.drawPath(path, paint)
   path.delete()
 }
@@ -199,17 +194,17 @@ export function drawArcRing(
   sweepAngleDegrees: number,
   paint: Paint
 ): void {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
 
   const startAngleRad = degreesToRadians(startAngleDegrees)
   const endAngleRad = degreesToRadians(startAngleDegrees + sweepAngleDegrees)
 
   // Start at outer radius
   const outerStart = polarToCartesian(cx, cy, outerRadius, startAngleRad)
-  path.moveTo(outerStart.x, outerStart.y)
+  builder.moveTo(outerStart.x, outerStart.y)
 
   // Outer arc
-  path.arcToOval(
+  builder.arcToOval(
     ck.LTRBRect(cx - outerRadius, cy - outerRadius, cx + outerRadius, cy + outerRadius),
     startAngleDegrees,
     sweepAngleDegrees,
@@ -218,17 +213,18 @@ export function drawArcRing(
 
   // Line to inner radius at end angle
   const innerEnd = polarToCartesian(cx, cy, innerRadius, endAngleRad)
-  path.lineTo(innerEnd.x, innerEnd.y)
+  builder.lineTo(innerEnd.x, innerEnd.y)
 
   // Inner arc (reverse direction)
-  path.arcToOval(
+  builder.arcToOval(
     ck.LTRBRect(cx - innerRadius, cy - innerRadius, cx + innerRadius, cy + innerRadius),
     startAngleDegrees + sweepAngleDegrees,
     -sweepAngleDegrees,
     false
   )
 
-  path.close()
+  builder.close()
+  const path = builder.detachAndDelete()
   canvas.drawPath(path, paint)
   path.delete()
 }
@@ -243,11 +239,9 @@ export function drawLine(
   y2: number,
   paint: Paint
 ): void {
-  const path = new ck.Path()
-  path.moveTo(x1, y1)
-  path.lineTo(x2, y2)
-  canvas.drawPath(path, paint)
-  path.delete()
+  // canvas.drawLine always strokes, even with a Fill-style paint (a line path
+  // drawn with a fill paint renders nothing).
+  canvas.drawLine(x1, y1, x2, y2, paint)
 }
 
 // Draw multiple lines efficiently
@@ -257,15 +251,23 @@ export function drawLines(
   lines: Array<[Point, Point]>,
   paint: Paint
 ): void {
-  const path = new ck.Path()
-
+  // canvas.drawLine always strokes (a path of open segments drawn with a
+  // Fill-style paint renders nothing), like drawLine above.
   for (const [start, end] of lines) {
-    path.moveTo(start.x, start.y)
-    path.lineTo(end.x, end.y)
+    canvas.drawLine(start.x, start.y, end.x, end.y, paint)
   }
+}
 
-  canvas.drawPath(path, paint)
-  path.delete()
+/**
+ * Draws an open path with a stroked copy of `paint`: an open path drawn with
+ * a Fill-style paint would instead render as an implicitly closed, filled
+ * shape (or nothing at all).
+ */
+function strokeOpenPath(canvas: Canvas, ck: CanvasKit, path: Path, paint: Paint): void {
+  const strokePaint = paint.copy()
+  strokePaint.setStyle(ck.PaintStyle.Stroke)
+  canvas.drawPath(path, strokePaint)
+  strokePaint.delete()
 }
 
 // Draw a polyline (connected line segments)
@@ -277,14 +279,15 @@ export function drawPolyline(
 ): void {
   if (points.length < 2) return
 
-  const path = new ck.Path()
-  path.moveTo(points[0].x, points[0].y)
+  const builder = new ck.PathBuilder()
+  builder.moveTo(points[0].x, points[0].y)
 
   for (let i = 1; i < points.length; i++) {
-    path.lineTo(points[i].x, points[i].y)
+    builder.lineTo(points[i].x, points[i].y)
   }
 
-  canvas.drawPath(path, paint)
+  const path = builder.detachAndDelete()
+  strokeOpenPath(canvas, ck, path, paint)
   path.delete()
 }
 
@@ -302,8 +305,8 @@ export function drawSmoothCurve(
     return
   }
 
-  const path = new ck.Path()
-  path.moveTo(points[0].x, points[0].y)
+  const builder = new ck.PathBuilder()
+  builder.moveTo(points[0].x, points[0].y)
 
   for (let i = 0; i < points.length - 1; i++) {
     const p0 = points[Math.max(0, i - 1)]
@@ -317,10 +320,11 @@ export function drawSmoothCurve(
     const cp2x = p2.x - (p3.x - p1.x) / 6 * tension
     const cp2y = p2.y - (p3.y - p1.y) / 6 * tension
 
-    path.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
+    builder.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
   }
 
-  canvas.drawPath(path, paint)
+  const path = builder.detachAndDelete()
+  strokeOpenPath(canvas, ck, path, paint)
   path.delete()
 }
 
@@ -334,14 +338,15 @@ export function drawRing(
   outerRadius: number,
   paint: Paint
 ): void {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
 
   // Outer circle (clockwise)
-  path.addCircle(cx, cy, outerRadius, false)
+  builder.addCircle(cx, cy, outerRadius, false)
 
   // Inner circle (counter-clockwise to create hole)
-  path.addCircle(cx, cy, innerRadius, true)
+  builder.addCircle(cx, cy, innerRadius, true)
 
+  const path = builder.detachAndDelete()
   canvas.drawPath(path, paint)
   path.delete()
 }
@@ -370,12 +375,12 @@ export function drawCross(
   thickness: number,
   paint: Paint
 ): void {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
   const halfSize = size / 2
   const halfThickness = thickness / 2
 
   // Horizontal bar
-  path.addRect(
+  builder.addRect(
     ck.LTRBRect(
       cx - halfSize,
       cy - halfThickness,
@@ -385,7 +390,7 @@ export function drawCross(
   )
 
   // Vertical bar
-  path.addRect(
+  builder.addRect(
     ck.LTRBRect(
       cx - halfThickness,
       cy - halfSize,
@@ -394,6 +399,7 @@ export function drawCross(
     )
   )
 
+  const path = builder.detachAndDelete()
   canvas.drawPath(path, paint)
   path.delete()
 }
@@ -407,15 +413,15 @@ export function createRoundedRectPath(
   height: number,
   radius: number
 ): Path {
-  const path = new ck.Path()
-  path.addRRect(
+  const builder = new ck.PathBuilder()
+  builder.addRRect(
     ck.RRectXY(
       ck.LTRBRect(x, y, x + width, y + height),
       radius,
       radius
     )
   )
-  return path
+  return builder.detachAndDelete()
 }
 
 export function createCirclePath(
@@ -424,9 +430,9 @@ export function createCirclePath(
   cy: number,
   radius: number
 ): Path {
-  const path = new ck.Path()
-  path.addCircle(cx, cy, radius, false)
-  return path
+  const builder = new ck.PathBuilder()
+  builder.addCircle(cx, cy, radius, false)
+  return builder.detachAndDelete()
 }
 
 export function createPolygonPath(
@@ -434,14 +440,15 @@ export function createPolygonPath(
   points: Point[],
   closed: boolean = true
 ): Path {
-  const path = new ck.Path()
-  if (points.length === 0) return path
+  if (points.length === 0) return new ck.Path()
 
-  path.moveTo(points[0].x, points[0].y)
+  const builder = new ck.PathBuilder()
+
+  builder.moveTo(points[0].x, points[0].y)
   for (let i = 1; i < points.length; i++) {
-    path.lineTo(points[i].x, points[i].y)
+    builder.lineTo(points[i].x, points[i].y)
   }
-  if (closed) path.close()
+  if (closed) builder.close()
 
-  return path
+  return builder.detachAndDelete()
 }

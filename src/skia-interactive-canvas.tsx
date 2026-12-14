@@ -1,16 +1,19 @@
 "use client"
 
 import {
-  useRef,
   useEffect,
   useCallback,
   useState,
   forwardRef,
   useImperativeHandle,
-  type CSSProperties
+  type CSSProperties,
+  type ReactNode
 } from "react"
-import type { CanvasKit, Surface, Canvas, Typeface } from "canvaskit-wasm"
-import { useCanvasKit, useTypeface } from "./skia-provider"
+import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
+import { useSkia } from "./skia-provider"
+import { useSkiaSurface } from "./internal/use-skia-surface"
+import { useIsDarkTheme } from "./internal/theme-store"
+import { SkiaPlaceholder } from "./internal/placeholder"
 import type { PointerEventData } from "./utils/interaction"
 import { normalizePointerEvent } from "./utils/interaction"
 
@@ -50,39 +53,16 @@ export interface SkiaInteractiveCanvasProps {
   "aria-valuemin"?: number
   "aria-valuemax"?: number
   onKeyDown?: (e: React.KeyboardEvent) => void
+  /** Replaces the default placeholder while CanvasKit is loading. */
+  loadingFallback?: ReactNode
+  /** Replaces the default placeholder when CanvasKit failed to load. */
+  errorFallback?: ReactNode
 }
 
 export interface SkiaInteractiveCanvasRef {
+  /** Schedules a redraw on the next animation frame. */
   redraw: () => void
   getCanvas: () => HTMLCanvasElement | null
-}
-
-// Hook to detect and track theme changes
-function useThemeObserver() {
-  const [isDark, setIsDark] = useState(() => {
-    if (typeof document === "undefined") return false
-    return document.documentElement.classList.contains("dark")
-  })
-
-  useEffect(() => {
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        if (mutation.attributeName === "class") {
-          const newIsDark = document.documentElement.classList.contains("dark")
-          setIsDark(newIsDark)
-        }
-      })
-    })
-
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"]
-    })
-
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
 }
 
 export const SkiaInteractiveCanvas = forwardRef<
@@ -110,16 +90,14 @@ export const SkiaInteractiveCanvas = forwardRef<
     "aria-valuenow": ariaValueNow,
     "aria-valuemin": ariaValueMin,
     "aria-valuemax": ariaValueMax,
-    onKeyDown
+    onKeyDown,
+    loadingFallback,
+    errorFallback
   },
   ref
 ) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const surfaceRef = useRef<Surface | null>(null)
-  const animationFrameRef = useRef<number | null>(null)
-  const canvasKit = useCanvasKit()
-  const typeface = useTypeface()
-  const isDark = useThemeObserver()
+  const { canvasKit, typeface, error, renderer, maxWebGLContexts } = useSkia()
+  const isDark = useIsDarkTheme()
 
   const [interactionState, setInteractionState] = useState<InteractionState>({
     isHovering: false,
@@ -128,145 +106,35 @@ export const SkiaInteractiveCanvas = forwardRef<
     activePointerId: null
   })
 
-  // Stable reference for draw callback
-  const drawRef = useRef(onDraw)
-  drawRef.current = onDraw
+  const draw = useCallback(
+    (canvas: Canvas, ck: CanvasKit, w: number, h: number) => {
+      onDraw(canvas, ck, w, h, typeface, interactionState)
+    },
+    [onDraw, typeface, interactionState]
+  )
 
-  // Create or recreate surface when dimensions change
-  const setupSurface = useCallback(() => {
-    if (!canvasKit || !canvasRef.current) return null
+  const { canvasRef, canvasKey, requestRedraw } = useSkiaSurface({
+    canvasKit,
+    width,
+    height,
+    animate,
+    renderer,
+    maxWebGLContexts,
+    onDraw: draw,
+    name: "SkiaInteractiveCanvas"
+  })
 
-    // Clean up existing surface
-    if (surfaceRef.current) {
-      try {
-        surfaceRef.current.delete()
-      } catch {
-        // Surface may already be invalid
-      }
-      surfaceRef.current = null
-    }
-
-    // Set canvas dimensions
-    const canvas = canvasRef.current
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = width * dpr
-    canvas.height = height * dpr
-
-    // Create surface with error handling for WebGL context limits
-    let surface: Surface | null = null
-    try {
-      surface = canvasKit.MakeCanvasSurface(canvas)
-    } catch (error) {
-      // WebGL context creation failed (likely hit browser limit)
-      console.warn("[SkiaInteractiveCanvas] WebGL surface creation failed, trying software fallback:", error)
-      try {
-        // Try software rasterizer as fallback
-        surface = canvasKit.MakeSWCanvasSurface(canvas)
-      } catch {
-        console.error("[SkiaInteractiveCanvas] All surface creation methods failed")
-        return null
-      }
-    }
-
-    if (!surface) {
-      // Try software fallback if MakeCanvasSurface returned null
-      try {
-        surface = canvasKit.MakeSWCanvasSurface(canvas)
-      } catch {
-        console.error("[SkiaInteractiveCanvas] Failed to create any surface")
-        return null
-      }
-    }
-
-    if (!surface) {
-      console.error("[SkiaInteractiveCanvas] Failed to create surface")
-      return null
-    }
-
-    surfaceRef.current = surface
-    return surface
-  }, [canvasKit, width, height])
-
-  // Draw function
-  const draw = useCallback(() => {
-    if (!canvasKit || !surfaceRef.current) return
-
-    try {
-      const surface = surfaceRef.current
-      const canvas = surface.getCanvas()
-      const dpr = window.devicePixelRatio || 1
-
-      // Scale for device pixel ratio
-      canvas.save()
-      canvas.scale(dpr, dpr)
-
-      // Call user's draw function with interaction state
-      drawRef.current(canvas, canvasKit, width, height, typeface, interactionState)
-
-      canvas.restore()
-
-      // Flush to display
-      surface.flush()
-    } catch (error) {
-      // Surface may have been lost (WebGL context lost)
-      console.warn("[SkiaInteractiveCanvas] Draw failed, surface may be invalid:", error)
-      // Don't continue animation if draw failed
-      return
-    }
-
-    // Continue animation loop if enabled
-    if (animate) {
-      animationFrameRef.current = requestAnimationFrame(draw)
-    }
-  }, [canvasKit, width, height, animate, typeface, interactionState])
-
-  // Setup and initial draw
+  // Redraw (never recreate) when the draw callback, typeface, interaction
+  // state or theme changes. Pointer moves land here, coalesced per frame.
   useEffect(() => {
-    let mounted = true
-
-    const initSurface = () => {
-      if (!mounted) return
-      const surface = setupSurface()
-      if (surface && mounted) {
-        draw()
-      }
-    }
-
-    initSurface()
-
-    return () => {
-      mounted = false
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current)
-        animationFrameRef.current = null
-      }
-      if (surfaceRef.current) {
-        try {
-          surfaceRef.current.delete()
-        } catch {
-          // Surface may already be invalid (context lost)
-        }
-        surfaceRef.current = null
-      }
-    }
-  }, [setupSurface, draw])
-
-  // Redraw when onDraw changes, theme changes, or interaction state changes
-  useEffect(() => {
-    if (surfaceRef.current && !animate) {
-      draw()
-    }
-  }, [onDraw, draw, animate, isDark, interactionState])
+    requestRedraw()
+  }, [draw, isDark, requestRedraw])
 
   // Expose imperative methods
   useImperativeHandle(ref, () => ({
-    redraw: () => {
-      if (surfaceRef.current) {
-        draw()
-      }
-    },
+    redraw: requestRedraw,
     getCanvas: () => canvasRef.current
-  }), [draw])
+  }), [requestRedraw, canvasRef])
 
   // Pointer event handlers
   const handlePointerDown = useCallback(
@@ -287,7 +155,7 @@ export const SkiaInteractiveCanvas = forwardRef<
 
       onPointerDown?.(normalized)
     },
-    [interactive, onPointerDown]
+    [interactive, onPointerDown, canvasRef]
   )
 
   const handlePointerMove = useCallback(
@@ -304,7 +172,7 @@ export const SkiaInteractiveCanvas = forwardRef<
 
       onPointerMove?.(normalized)
     },
-    [interactive, onPointerMove]
+    [interactive, onPointerMove, canvasRef]
   )
 
   const handlePointerUp = useCallback(
@@ -326,7 +194,7 @@ export const SkiaInteractiveCanvas = forwardRef<
 
       onPointerUp?.(normalized)
     },
-    [interactive, onPointerUp]
+    [interactive, onPointerUp, canvasRef]
   )
 
   const handlePointerLeave = useCallback(() => {
@@ -353,31 +221,29 @@ export const SkiaInteractiveCanvas = forwardRef<
 
       onWheel(e.nativeEvent, position)
     },
-    [interactive, onWheel]
+    [interactive, onWheel, canvasRef]
   )
 
   if (!canvasKit) {
+    if (error) {
+      if (errorFallback !== undefined) return <>{errorFallback}</>
+      return (
+        <SkiaPlaceholder width={width} height={height} className={className} style={style} isDark={isDark}>
+          Failed to load graphics engine
+        </SkiaPlaceholder>
+      )
+    }
+    if (loadingFallback !== undefined) return <>{loadingFallback}</>
     return (
-      <div
-        className={className}
-        style={{
-          width,
-          height,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: "var(--muted)",
-          borderRadius: "var(--radius)",
-          ...style
-        }}
-      >
-        <span className="text-muted-foreground text-sm">Loading...</span>
-      </div>
+      <SkiaPlaceholder width={width} height={height} className={className} style={style} isDark={isDark} busy>
+        Loading...
+      </SkiaPlaceholder>
     )
   }
 
   return (
     <canvas
+      key={canvasKey}
       ref={canvasRef}
       id={id}
       className={className}

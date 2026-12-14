@@ -5,6 +5,7 @@
 
 import type { CanvasKit, Canvas, Paint, Font, Typeface, TextBlob, Path } from "canvaskit-wasm"
 import type { Point } from "../utils/geometry"
+import { makeTextBlob, shapeText } from "../internal/shaping"
 
 // Text alignment options
 export type TextAlign = "left" | "center" | "right"
@@ -24,7 +25,9 @@ export function measureText(
   text: string,
   font: Font
 ): number {
-  // Use getGlyphIDs to get glyph IDs, then getGlyphWidths to get widths
+  const shaped = shapeText(ck, text, font)
+  if (shaped) return shaped.width
+  // Unshaped: sum of the glyph advances
   const glyphIDs = font.getGlyphIDs(text)
   const widths = font.getGlyphWidths(glyphIDs)
   return widths.reduce((sum, w) => sum + w, 0)
@@ -73,7 +76,7 @@ export function drawText(
 ): void {
   if (!text) return
 
-  const blob = ck.TextBlob.MakeFromText(text, font)
+  const blob = makeTextBlob(ck, text, font)
   if (!blob) return
 
   // Calculate alignment offset
@@ -223,7 +226,7 @@ export function createTextBlob(
   text: string,
   font: Font
 ): TextBlob | null {
-  return ck.TextBlob.MakeFromText(text, font)
+  return makeTextBlob(ck, text, font)
 }
 
 // Draw text with background
@@ -292,7 +295,7 @@ export function drawTextWithBackground(
   }
 
   // Draw text
-  const blob = ck.TextBlob.MakeFromText(text, font)
+  const blob = makeTextBlob(ck, text, font)
   if (blob) {
     canvas.drawTextBlob(blob, textX, textY, textPaint)
     blob.delete()
@@ -374,7 +377,7 @@ export function drawTextWithShadow(
   shadowOffset: Point = { x: 1, y: 1 }
 ): void {
   // Draw shadow first
-  const blob = ck.TextBlob.MakeFromText(text, font)
+  const blob = makeTextBlob(ck, text, font)
   if (blob) {
     canvas.drawTextBlob(blob, x + shadowOffset.x, y + shadowOffset.y, shadowPaint)
     canvas.drawTextBlob(blob, x, y, textPaint)

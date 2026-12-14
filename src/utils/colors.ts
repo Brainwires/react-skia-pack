@@ -25,8 +25,12 @@ export const SERIES_COLORS: ReadonlyArray<readonly [number, number, number, numb
 
 export type ColorTuple = readonly [number, number, number, number]
 
+/** Palette color for a series index. Wraps for any integer (including negatives); non-finite → first color. */
 export function getSeriesColor(index: number): ColorTuple {
-  return SERIES_COLORS[index % SERIES_COLORS.length]
+  const n = SERIES_COLORS.length
+  if (!Number.isFinite(index)) return SERIES_COLORS[0]
+  const i = Math.trunc(index)
+  return SERIES_COLORS[((i % n) + n) % n]
 }
 
 export function createColor(

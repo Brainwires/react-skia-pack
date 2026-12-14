@@ -18,12 +18,12 @@ jobs:
     
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           registry-url: 'https://registry.npmjs.org'
       
       - name: Install dependencies
@@ -31,9 +31,18 @@ jobs:
       
       - name: Run type check
         run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
       
       - name: Build package
         run: npm run build
+
+      - name: Lint package (publint + are-the-types-wrong)
+        run: npm run lint:pkg
       
       - name: Publish to NPM
         run: npm publish --provenance --access public

@@ -34,7 +34,8 @@ app/
 ├── charts/
 │   ├── bar/page.tsx     # Bar chart demo
 │   ├── line/page.tsx    # Line chart demo
-│   └── pie/page.tsx     # Pie chart demo
+│   ├── pie/page.tsx     # Pie chart demo
+│   └── server/page.tsx  # Server Component page (no "use client")
 └── widgets/
     ├── slider/page.tsx  # Slider widget demo
     └── knob/page.tsx    # Knob widget demo
@@ -61,32 +62,44 @@ export default function RootLayout({ children }) {
 }
 ```
 
-### 2. Use Client Components
+### 2. Server and Client Components
 
-All Skia components must run in the browser:
+The chart and widget components are client components: the package marks them
+`"use client"`, so a Server Component can render them directly, as long as every
+prop is serializable (data, sizes, flags; no callbacks such as `formatValue`):
 
 ```tsx
-"use client"
-
+// app/charts/server/page.tsx (a Server Component)
 import { BarChart } from "@brainwires/react-skia-pack/charts"
+import { formatPercent } from "@brainwires/react-skia-pack/utils"
 
-export default function ChartPage() {
-  return <BarChart data={...} width={600} height={400} />
+export default function Page() {
+  return <BarChart data={[{ label: "North", value: 42 }]} width={350} height={300} />
 }
 ```
 
+Pages that hold state or pass callbacks (`onChange`, formatters) add `"use client"`
+themselves, like the other demos here.
+
+`@brainwires/react-skia-pack/utils` and `/primitives` have no React dependency and
+no `"use client"` marker, so Server Components can call their functions (scales,
+formatting, colors) while rendering. The animation hooks (`useAnimation`,
+`useSpring`, `useAnimationLoop`) are exported from the package root.
+
 ### 3. WASM File Serving
 
-Copy WASM files to your public directory:
+The `postinstall` script copies the CanvasKit WASM files and the default font (Inter) into
+`public/wasm/canvaskit/`:
 
 ```bash
-cp -r node_modules/@brainwires/react-skia-pack/public/canvaskit public/wasm/
+npx react-skia-pack copy-wasm
 ```
 
-Or configure a custom path:
+`SkiaProvider` loads them from `/wasm/canvaskit/` by default. To serve them elsewhere, copy to another
+directory (`npx react-skia-pack copy-wasm public/static/canvaskit`) and set a matching path:
 
 ```tsx
-<SkiaProvider wasmPath="/canvaskit/">
+<SkiaProvider wasmPath="/static/canvaskit/">
 ```
 
 ## Learn More

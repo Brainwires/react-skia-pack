@@ -1,6 +1,13 @@
 /**
  * Visual effects for Skia
  * Blur, shadow, glow, and other image filters
+ *
+ * Ownership: every `create*` function returns a new CanvasKit object
+ * (ImageFilter / MaskFilter) that the CALLER owns and must `.delete()` once it
+ * is no longer needed (setting it on a Paint keeps the native filter alive, so
+ * it is safe to delete the JS handle right after `paint.setImageFilter(f)` /
+ * `paint.setMaskFilter(f)`). Intermediate filters built internally are always
+ * released before returning.
  */
 
 import type { CanvasKit, ImageFilter, Paint, MaskFilter } from "canvaskit-wasm"
@@ -54,7 +61,11 @@ export function createDropShadowOnly(
   )
 }
 
-// Create an inner shadow effect (simulated with blur and composite)
+/**
+ * Create an inner shadow effect: the source is drawn, then a blurred, offset
+ * shadow of `color` is composited inside the source's alpha.
+ * The returned filter is owned by the caller (call `.delete()` when done).
+ */
 export function createInnerShadow(
   ck: CanvasKit,
   dx: number,
@@ -62,10 +73,24 @@ export function createInnerShadow(
   sigma: number,
   color: ColorTuple
 ): ImageFilter {
-  // Inner shadows are more complex - we simulate with offset blur
-  const blur = ck.ImageFilter.MakeBlur(sigma, sigma, ck.TileMode.Clamp, null)
-  const offset = ck.ImageFilter.MakeOffset(dx, dy, blur)
-  return offset
+  // 1. Paint `color` wherever the source is transparent (inverse alpha).
+  const inverseCf = ck.ColorFilter.MakeBlend(createColor(ck, color), ck.BlendMode.SrcOut)
+  const inverse = ck.ImageFilter.MakeColorFilter(inverseCf, null)
+  // 2. Offset and blur it.
+  const offset = ck.ImageFilter.MakeOffset(dx, dy, inverse)
+  const blurred = ck.ImageFilter.MakeBlur(sigma, sigma, ck.TileMode.Decal, offset)
+  // 3. Keep only the part inside the source (shadow * srcAlpha).
+  const masked = ck.ImageFilter.MakeBlend(ck.BlendMode.SrcIn, null, blurred)
+  // 4. Composite the shadow over the source.
+  const result = ck.ImageFilter.MakeBlend(ck.BlendMode.SrcOver, null, masked)
+
+  // Filters are ref-counted natively; the composed result keeps its inputs alive.
+  inverseCf.delete()
+  inverse.delete()
+  offset.delete()
+  blurred.delete()
+  masked.delete()
+  return result
 }
 
 // Create a glow effect (radial blur around edges)
@@ -87,7 +112,9 @@ export function createColorMatrixFilter(
     throw new Error("Color matrix must have exactly 20 values (4x5 matrix)")
   }
   const colorFilter = ck.ColorFilter.MakeMatrix(matrix)
-  return ck.ImageFilter.MakeColorFilter(colorFilter, null)
+  const filter = ck.ImageFilter.MakeColorFilter(colorFilter, null)
+  colorFilter.delete()
+  return filter
 }
 
 // Preset color matrices
@@ -169,7 +196,10 @@ export const colorMatrices = {
   }
 }
 
-// Apply blur to a paint (mask filter)
+/**
+ * Apply a blur mask filter to a paint. The intermediate MaskFilter is released
+ * immediately (the paint keeps its own reference), so nothing leaks.
+ */
 export function applyBlurMask(
   paint: Paint,
   ck: CanvasKit,
@@ -185,6 +215,7 @@ export function applyBlurMask(
 
   const maskFilter = ck.MaskFilter.MakeBlur(blurStyles[style], sigma, true)
   paint.setMaskFilter(maskFilter)
+  maskFilter.delete()
 }
 
 // Create a mask filter for blur
@@ -203,7 +234,10 @@ export function createBlurMaskFilter(
   return ck.MaskFilter.MakeBlur(blurStyles[style], sigma, true)
 }
 
-// Compose multiple image filters
+/**
+ * Compose two image filters. The inputs remain owned by the caller (they may
+ * be deleted right after this call); the returned filter is also caller-owned.
+ */
 export function composeFilters(
   ck: CanvasKit,
   outer: ImageFilter,
@@ -249,7 +283,7 @@ export interface ShadowConfig {
   spread?: number
 }
 
-// Create shadow from config
+/** Create a shadow filter from a config. Caller owns (and deletes) the result. */
 export function createShadowFromConfig(
   ck: CanvasKit,
   config: ShadowConfig
@@ -260,13 +294,16 @@ export function createShadowFromConfig(
     // With spread, we need to dilate first then blur
     const dilate = createDilateFilter(ck, spread)
     const shadow = createDropShadowOnly(ck, offsetX, offsetY, blur, blur, color)
-    return composeFilters(ck, shadow, dilate)
+    const composed = composeFilters(ck, shadow, dilate)
+    dilate.delete()
+    shadow.delete()
+    return composed
   }
 
   return createDropShadow(ck, offsetX, offsetY, blur, blur, color)
 }
 
-// Multiple shadows
+/** Chain several shadows into one filter. Caller owns (and deletes) the result. */
 export function createMultipleShadows(
   ck: CanvasKit,
   shadows: ShadowConfig[]
@@ -277,7 +314,10 @@ export function createMultipleShadows(
 
   for (let i = 1; i < shadows.length; i++) {
     const next = createShadowFromConfig(ck, shadows[i])
-    result = composeFilters(ck, next, result)
+    const composed = composeFilters(ck, next, result)
+    next.delete()
+    result.delete()
+    result = composed
   }
 
   return result

@@ -29,7 +29,25 @@ export interface FunnelChartProps {
   formatValue?: (value: number) => string
   gap?: number
   neckWidth?: number // Ratio of smallest segment width to largest (0-1)
+  /** Accessible label for the canvas. Defaults to "Funnel chart". */
+  "aria-label"?: string
 }
+
+const DEFAULT_FUNNEL_COLORS: ColorTuple[] = [
+  [0.2, 0.6, 1.0, 1.0], // Blue
+  [0.3, 0.7, 0.9, 1.0], // Light blue
+  [0.4, 0.8, 0.6, 1.0], // Teal
+  [0.5, 0.8, 0.4, 1.0], // Green
+  [0.7, 0.8, 0.3, 1.0], // Yellow-green
+  [1.0, 0.7, 0.3, 1.0], // Orange
+  [1.0, 0.5, 0.3, 1.0], // Red-orange
+  [1.0, 0.3, 0.3, 1.0] // Red
+]
+
+const defaultFormatValue = (v: number) => v.toLocaleString()
+
+/** Step-to-step conversion text ("" when it cannot be computed). */
+const formatConversion = (rate: number) => (Number.isFinite(rate) ? `${rate.toFixed(0)}%` : "")
 
 export function FunnelChart({
   data,
@@ -40,39 +58,21 @@ export function FunnelChart({
   showValues = true,
   showPercentages = true,
   orientation = "vertical",
-  formatValue = (v) => v.toLocaleString(),
+  formatValue = defaultFormatValue,
   gap = 2,
-  neckWidth = 0.3
+  neckWidth = 0.3,
+  "aria-label": ariaLabel
 }: FunnelChartProps) {
-  // Default colors
-  const defaultColors: ColorTuple[] = useMemo(
-    () => [
-      [0.2, 0.6, 1.0, 1.0], // Blue
-      [0.3, 0.7, 0.9, 1.0], // Light blue
-      [0.4, 0.8, 0.6, 1.0], // Teal
-      [0.5, 0.8, 0.4, 1.0], // Green
-      [0.7, 0.8, 0.3, 1.0], // Yellow-green
-      [1.0, 0.7, 0.3, 1.0], // Orange
-      [1.0, 0.5, 0.3, 1.0], // Red-orange
-      [1.0, 0.3, 0.3, 1.0] // Red
-    ],
-    []
+  // Segments with colors and step-to-step conversion rates
+  const segments = useMemo(
+    () =>
+      data.map((d, i) => ({
+        ...d,
+        color: d.color || DEFAULT_FUNNEL_COLORS[i % DEFAULT_FUNNEL_COLORS.length],
+        conversionRate: i > 0 && data[i - 1].value > 0 ? (d.value / data[i - 1].value) * 100 : 100
+      })),
+    [data]
   )
-
-  // Calculate totals
-  const { maxValue: _maxValue, segments } = useMemo(() => {
-    if (data.length === 0) return { maxValue: 0, segments: [] }
-
-    const maxVal = Math.max(...data.map((d) => d.value))
-    const segs = data.map((d, i) => ({
-      ...d,
-      color: d.color || defaultColors[i % defaultColors.length],
-      percent: maxVal > 0 ? (d.value / maxVal) * 100 : 0,
-      conversionRate: i > 0 && data[i - 1].value > 0 ? (d.value / data[i - 1].value) * 100 : 100
-    }))
-
-    return { maxValue: maxVal, segments: segs }
-  }, [data, defaultColors])
 
   const draw = useCallback(
     (canvas: Canvas, ck: CanvasKit, w: number, h: number, typeface: Typeface | null) => {
@@ -94,7 +94,11 @@ export function FunnelChart({
 
       const isVertical = orientation === "vertical"
       const labelSpace = showLabels ? (isVertical ? 100 : 30) : 0
-      const valueSpace = showValues || showPercentages ? (isVertical ? 80 : 20) : 0
+      // Vertical: values/percentages sit in a right-hand column.
+      // Horizontal: values sit inside segments; percentages get a row under the labels.
+      const valueSpace = isVertical
+        ? (showValues || showPercentages ? 80 : 0)
+        : (showPercentages ? 20 : 0)
 
       if (isVertical) {
         // Vertical funnel
@@ -111,16 +115,17 @@ export function FunnelChart({
           const bottomWidth = chartWidth * (1 - ((i + 1) / segments.length) * (1 - neckWidth))
 
           // Draw trapezoid
-          const path = new ck.Path()
-          path.moveTo(centerX - topWidth / 2, y)
-          path.lineTo(centerX + topWidth / 2, y)
-          path.lineTo(centerX + bottomWidth / 2, y + segmentHeight)
-          path.lineTo(centerX - bottomWidth / 2, y + segmentHeight)
-          path.close()
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(centerX - topWidth / 2, y)
+          pathBuilder.lineTo(centerX + topWidth / 2, y)
+          pathBuilder.lineTo(centerX + bottomWidth / 2, y + segmentHeight)
+          pathBuilder.lineTo(centerX - bottomWidth / 2, y + segmentHeight)
+          pathBuilder.close()
 
           const paint = new ck.Paint()
           paint.setColor(createColor(ck, seg.color))
           paint.setAntiAlias(true)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, paint)
 
           // Draw border
@@ -163,8 +168,8 @@ export function FunnelChart({
             if (showValues) {
               valueText = formatValue(seg.value)
             }
-            if (showPercentages && i > 0) {
-              const pctText = `${seg.conversionRate.toFixed(0)}%`
+            const pctText = showPercentages && i > 0 ? formatConversion(seg.conversionRate) : ""
+            if (pctText) {
               if (valueText) {
                 valueText += ` (${pctText})`
               } else {
@@ -193,16 +198,17 @@ export function FunnelChart({
           const rightHeight = chartHeight * (1 - ((i + 1) / segments.length) * (1 - neckWidth))
 
           // Draw trapezoid
-          const path = new ck.Path()
-          path.moveTo(x, centerY - leftHeight / 2)
-          path.lineTo(x + segmentWidth, centerY - rightHeight / 2)
-          path.lineTo(x + segmentWidth, centerY + rightHeight / 2)
-          path.lineTo(x, centerY + leftHeight / 2)
-          path.close()
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(x, centerY - leftHeight / 2)
+          pathBuilder.lineTo(x + segmentWidth, centerY - rightHeight / 2)
+          pathBuilder.lineTo(x + segmentWidth, centerY + rightHeight / 2)
+          pathBuilder.lineTo(x, centerY + leftHeight / 2)
+          pathBuilder.close()
 
           const paint = new ck.Paint()
           paint.setColor(createColor(ck, seg.color))
           paint.setAntiAlias(true)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, paint)
 
           // Draw border
@@ -250,6 +256,21 @@ export function FunnelChart({
             valueFont.delete()
             valuePaint.delete()
           }
+
+          // Draw step-to-step conversion below the label row
+          const pctText = showPercentages && i > 0 ? formatConversion(seg.conversionRate) : ""
+          if (pctText) {
+            const pctFont = createFont(ck, typeface, 10)
+            const pctPaint = new ck.Paint()
+            pctPaint.setColor(createColor(ck, theme.textMuted))
+            pctPaint.setAntiAlias(true)
+
+            const pctY = 10 + chartHeight + labelSpace + 15
+            drawText(canvas, ck, pctText, x + segmentWidth / 2, pctY, pctFont, pctPaint, "center")
+
+            pctFont.delete()
+            pctPaint.delete()
+          }
         })
       }
     },
@@ -262,6 +283,7 @@ export function FunnelChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Funnel chart"}
     />
   )
 }

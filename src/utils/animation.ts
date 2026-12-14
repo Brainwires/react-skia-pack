@@ -1,10 +1,7 @@
-"use client"
-
-import { useState, useEffect, useRef } from "react"
-
 /**
  * Animation utilities for Skia components
- * Easing functions, tweening, and spring physics
+ * Easing functions, tweening, and spring physics. React hooks built on these
+ * live in ./animation-hooks, so this module stays usable outside React.
  */
 
 // Easing function type
@@ -180,7 +177,8 @@ export function createAnimation(
 
   const tick = (now: number) => {
     const elapsed = now - startTime
-    const progress = Math.min(elapsed / duration, 1)
+    // duration <= 0 (or NaN) completes on the first frame instead of yielding NaN
+    const progress = duration > 0 ? Math.min(Math.max(elapsed / duration, 0), 1) : 1
     const easedProgress = easingFn(progress)
     const value = from + (to - from) * easedProgress
 
@@ -200,121 +198,6 @@ export function createAnimation(
       cancelAnimationFrame(animationId)
     }
   }
-}
-
-// React hook for animations
-export function useAnimation(
-  target: number,
-  config: {
-    duration?: number
-    easing?: EasingFunction
-    immediate?: boolean
-  } = {}
-): [number, boolean] {
-  const { duration = 300, easing: easingFn = easing.easeOutCubic, immediate = false } = config
-  const [value, setValue] = useState(target)
-  const [isAnimating, setIsAnimating] = useState(false)
-  const prevTarget = useRef(target)
-  const cancelRef = useRef<(() => void) | null>(null)
-
-  useEffect(() => {
-    // Cancel any ongoing animation
-    cancelRef.current?.()
-
-    if (immediate || prevTarget.current === target) {
-      setValue(target)
-      prevTarget.current = target
-      return
-    }
-
-    setIsAnimating(true)
-
-    const cancel = createAnimation(prevTarget.current, target, {
-      duration,
-      easing: easingFn,
-      onUpdate: setValue,
-      onComplete: () => setIsAnimating(false)
-    })
-
-    cancelRef.current = cancel
-    prevTarget.current = target
-
-    return () => {
-      cancel()
-    }
-  }, [target, duration, easingFn, immediate])
-
-  return [value, isAnimating]
-}
-
-// Spring physics hook
-export function useSpring(
-  target: number,
-  config: {
-    tension?: number
-    friction?: number
-    mass?: number
-    precision?: number
-  } = {}
-): number {
-  const { tension = 170, friction = 26, mass = 1, precision = 0.01 } = config
-
-  const [value, setValue] = useState(target)
-  const valueRef = useRef(target)
-  const velocityRef = useRef(0)
-  const animationRef = useRef<number | null>(null)
-  const targetRef = useRef(target)
-
-  // Update target ref when target changes and start animation
-  useEffect(() => {
-    targetRef.current = target
-
-    // Start animation if target changed and not already animating
-    if (animationRef.current === null && valueRef.current !== target) {
-      let lastTime = performance.now()
-
-      const tick = (now: number) => {
-        const dt = Math.min((now - lastTime) / 1000, 0.064) // Cap at ~16fps minimum
-        lastTime = now
-
-        const currentValue = valueRef.current
-        const displacement = currentValue - targetRef.current
-        const springForce = -tension * displacement
-        const dampingForce = -friction * velocityRef.current
-        const acceleration = (springForce + dampingForce) / mass
-
-        velocityRef.current += acceleration * dt
-        const newValue = currentValue + velocityRef.current * dt
-
-        // Check if we should stop
-        if (
-          Math.abs(velocityRef.current) < precision &&
-          Math.abs(newValue - targetRef.current) < precision
-        ) {
-          valueRef.current = targetRef.current
-          setValue(targetRef.current)
-          velocityRef.current = 0
-          animationRef.current = null
-          return
-        }
-
-        valueRef.current = newValue
-        setValue(newValue)
-        animationRef.current = requestAnimationFrame(tick)
-      }
-
-      animationRef.current = requestAnimationFrame(tick)
-    }
-
-    return () => {
-      if (animationRef.current !== null) {
-        cancelAnimationFrame(animationRef.current)
-        animationRef.current = null
-      }
-    }
-  }, [target, tension, friction, mass, precision])
-
-  return value
 }
 
 // Stagger utility for animating multiple items
@@ -386,20 +269,21 @@ export function interpolateKeyframes<T extends number | Record<string, number>>(
 
   // Sort by offset
   const sorted = [...keyframes].sort((a, b) => a.offset - b.offset)
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
 
-  // Find surrounding keyframes
+  // Clamp outside the keyframe range instead of extrapolating
+  if (!(t > first.offset)) return first.value
+  if (t >= last.offset) return last.value
+
+  // Find surrounding keyframes (first.offset < t < last.offset here)
   let fromIdx = 0
   let toIdx = 1
-
   for (let i = 0; i < sorted.length - 1; i++) {
     if (t >= sorted[i].offset && t <= sorted[i + 1].offset) {
       fromIdx = i
       toIdx = i + 1
       break
-    }
-    if (t > sorted[i + 1].offset) {
-      fromIdx = i + 1
-      toIdx = i + 1
     }
   }
 
@@ -427,40 +311,4 @@ export function interpolateKeyframes<T extends number | Record<string, number>>(
   }
 
   return result as T
-}
-
-// Hook for running continuous animations
-export function useAnimationLoop(
-  callback: (deltaTime: number, elapsed: number) => void,
-  enabled: boolean = true
-): void {
-  const callbackRef = useRef(callback)
-  callbackRef.current = callback
-
-  useEffect(() => {
-    if (!enabled) return
-
-    let animationId: number
-    let startTime: number | null = null
-    let lastTime: number | null = null
-
-    const tick = (now: number) => {
-      if (startTime === null) startTime = now
-      if (lastTime === null) lastTime = now
-
-      const deltaTime = now - lastTime
-      const elapsed = now - startTime
-
-      callbackRef.current(deltaTime, elapsed)
-
-      lastTime = now
-      animationId = requestAnimationFrame(tick)
-    }
-
-    animationId = requestAnimationFrame(tick)
-
-    return () => {
-      cancelAnimationFrame(animationId)
-    }
-  }, [enabled])
 }

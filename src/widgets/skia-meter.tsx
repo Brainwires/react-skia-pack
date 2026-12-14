@@ -1,13 +1,42 @@
 "use client"
 
-import { useCallback } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawRoundedRect } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { clamp, lerp } from "../utils/geometry"
+import { formatInteger, valueToRatio, widgetLabel } from "./widget-utils"
+
+// Default gradient colors (green -> yellow -> red). Module constants keep a
+// stable identity so they do not invalidate the draw callback every render.
+const DEFAULT_METER_COLORS: ColorTuple[] = [
+  [0.2, 0.8, 0.2, 1.0], // Green
+  [0.2, 0.8, 0.2, 1.0], // Green
+  [1.0, 0.9, 0.0, 1.0], // Yellow
+  [1.0, 0.5, 0.0, 1.0], // Orange
+  [1.0, 0.2, 0.2, 1.0] // Red
+]
+
+const VU_STEREO_COLORS: ColorTuple[] = [
+  [0.0, 0.8, 0.3, 1.0],
+  [0.0, 0.8, 0.3, 1.0],
+  [0.8, 0.8, 0.0, 1.0],
+  [1.0, 0.4, 0.0, 1.0],
+  [1.0, 0.0, 0.0, 1.0]
+]
+
+const VU_MONO_COLORS: ColorTuple[] = [
+  [0.0, 0.8, 0.3, 1.0],
+  [0.0, 0.8, 0.3, 1.0],
+  [0.0, 0.8, 0.3, 1.0],
+  [0.8, 0.8, 0.0, 1.0],
+  [1.0, 0.4, 0.0, 1.0],
+  [1.0, 0.0, 0.0, 1.0]
+]
 
 export interface SkiaMeterProps {
   value: number
@@ -19,12 +48,21 @@ export interface SkiaMeterProps {
   orientation?: "horizontal" | "vertical"
   showValue?: boolean
   showPeak?: boolean
+  /**
+   * How long (ms) the peak indicator holds the highest recent level before
+   * dropping to the current level. `0` makes the peak follow the level.
+   * @default 1000
+   */
   peakHoldTime?: number
   segments?: number
   segmentGap?: number
   colors?: ColorTuple[]
   backgroundColor?: ColorTuple
   formatValue?: (value: number) => string
+  /** Accessible name for the meter. */
+  "aria-label"?: string
+  /** Id of the element that labels the meter. */
+  "aria-labelledby"?: string
 }
 
 export function SkiaMeter({
@@ -37,16 +75,21 @@ export function SkiaMeter({
   orientation = "vertical",
   showValue = false,
   showPeak = true,
-  peakHoldTime: _peakHoldTime = 1000,
-  segments = 20,
+  peakHoldTime = 1000,
+  segments: segmentsProp = 20,
   segmentGap = 2,
   colors,
   backgroundColor,
-  formatValue = (v) => v.toFixed(0)
+  formatValue = formatInteger,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy
 }: SkiaMeterProps) {
+  // At least one whole segment (segments <= 0 / NaN would divide by zero)
+  const segments = Math.max(1, Math.floor(segmentsProp) || 1)
+
   // Clamp value
-  const clampedValue = clamp(value, min, max)
-  const normalizedValue = (clampedValue - min) / (max - min)
+  const clampedValue = Number.isFinite(value) ? clamp(value, min, max) : min
+  const normalizedValue = valueToRatio(clampedValue, min, max)
 
   // Animate value changes with fast attack, slow release
   const [animatedValue] = useAnimation(normalizedValue, {
@@ -54,14 +97,26 @@ export function SkiaMeter({
     easing: easing.easeOutQuad
   })
 
-  // Default gradient colors (green -> yellow -> red)
-  const defaultColors: ColorTuple[] = colors || [
-    [0.2, 0.8, 0.2, 1.0], // Green
-    [0.2, 0.8, 0.2, 1.0], // Green
-    [1.0, 0.9, 0.0, 1.0], // Yellow
-    [1.0, 0.5, 0.0, 1.0], // Orange
-    [1.0, 0.2, 0.2, 1.0], // Red
-  ]
+  // Peak hold: the held peak rises immediately with the level, and after
+  // `peakHoldTime` ms without a new peak drops to the current level.
+  const [heldPeak, setHeldPeak] = useState(normalizedValue)
+  const levelRef = useRef(normalizedValue)
+  levelRef.current = normalizedValue
+  useEffect(() => {
+    if (normalizedValue > heldPeak) setHeldPeak(normalizedValue)
+  }, [normalizedValue, heldPeak])
+  useEffect(() => {
+    if (!(peakHoldTime > 0)) return
+    const timer = setTimeout(() => setHeldPeak(levelRef.current), peakHoldTime)
+    return () => clearTimeout(timer)
+  }, [heldPeak, peakHoldTime])
+  const [animatedPeak] = useAnimation(peakHoldTime > 0 ? heldPeak : normalizedValue, {
+    duration: 250,
+    easing: easing.easeOutQuad
+  })
+  const peakLevel = Math.max(animatedPeak, animatedValue)
+
+  const defaultColors: ColorTuple[] = colors && colors.length > 0 ? colors : DEFAULT_METER_COLORS
 
   const isHorizontal = orientation === "horizontal"
 
@@ -103,9 +158,9 @@ export function SkiaMeter({
       let segmentSize: number
 
       if (isHorizontal) {
-        segmentSize = (meterWidth - totalGaps - 4) / segments
+        segmentSize = Math.max(0, (meterWidth - totalGaps - 4) / segments)
       } else {
-        segmentSize = (meterHeight - totalGaps - 4) / segments
+        segmentSize = Math.max(0, (meterHeight - totalGaps - 4) / segments)
       }
 
       // Determine how many segments to light up
@@ -114,7 +169,7 @@ export function SkiaMeter({
       // Draw segments
       for (let i = 0; i < segments; i++) {
         const isLit = i < litSegments
-        const segmentPosition = i / (segments - 1)
+        const segmentPosition = segments > 1 ? i / (segments - 1) : 0
 
         // Get color from gradient
         const colorIndex = Math.floor(segmentPosition * (defaultColors.length - 1))
@@ -156,11 +211,13 @@ export function SkiaMeter({
         segmentPaint.delete()
       }
 
-      // Draw peak indicator
-      if (showPeak && litSegments > 0) {
-        const peakSegment = litSegments - 1
+      // Draw peak indicator (held peak level)
+      const peakSegments = Math.min(segments, Math.round(peakLevel * segments))
+      if (showPeak && peakSegments > 0) {
+        const peakSegment = peakSegments - 1
+        const peakPosition = segments > 1 ? peakSegment / (segments - 1) : 0
         const peakColor = defaultColors[Math.min(
-          Math.floor((peakSegment / (segments - 1)) * (defaultColors.length - 1)),
+          Math.floor(peakPosition * (defaultColors.length - 1)),
           defaultColors.length - 1
         )]
 
@@ -185,10 +242,12 @@ export function SkiaMeter({
         // Draw with glow effect
         const glowPaint = new ck.Paint()
         glowPaint.setColor(createColor(ck, [peakColor[0], peakColor[1], peakColor[2], 0.5]))
-        glowPaint.setMaskFilter(ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 3, true))
+        const glowBlur = ck.MaskFilter.MakeBlur(ck.BlurStyle.Normal, 3, true)
+        glowPaint.setMaskFilter(glowBlur)
         glowPaint.setAntiAlias(true)
         drawRoundedRect(canvas, ck, px - 1, py - 1, pw + 2, ph + 2, 3, glowPaint)
         glowPaint.delete()
+        glowBlur.delete()
 
         drawRoundedRect(canvas, ck, px, py, pw, ph, 2, peakPaint)
         peakPaint.delete()
@@ -236,6 +295,7 @@ export function SkiaMeter({
     },
     [
       animatedValue,
+      peakLevel,
       min,
       max,
       isHorizontal,
@@ -250,12 +310,19 @@ export function SkiaMeter({
   )
 
   return (
-    <SkiaCanvas
-      width={width}
-      height={height}
+    <div
+      role="meter"
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Level")}
+      aria-labelledby={ariaLabelledBy}
+      aria-valuenow={clampedValue}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuetext={formatValue(clampedValue)}
       className={className}
-      onDraw={draw}
-    />
+      style={{ display: "inline-block", width, height, lineHeight: 0 }}
+    >
+      <SkiaCanvas width={width} height={height} onDraw={draw} role="presentation" />
+    </div>
   )
 }
 
@@ -269,6 +336,11 @@ export interface SkiaVUMeterProps {
   height?: number
   className?: string
   orientation?: "horizontal" | "vertical"
+  /**
+   * Accessible name.
+   * @default "Level"
+   */
+  "aria-label"?: string
 }
 
 export function SkiaVUMeter({
@@ -279,7 +351,8 @@ export function SkiaVUMeter({
   width = 48,
   height = 200,
   className,
-  orientation = "vertical"
+  orientation = "vertical",
+  "aria-label": ariaLabel = "Level"
 }: SkiaVUMeterProps) {
   // Convert dB to linear (0-1) with -60dB = 0, 0dB = 1
   const dbToLinear = (db: number) => {
@@ -300,7 +373,7 @@ export function SkiaVUMeter({
   if (isStereo) {
     const meterWidth = Math.floor(width / 2) - 2
     return (
-      <div className={className} style={{ display: "flex", gap: 4, width, height }}>
+      <div className={className} role="group" aria-label={ariaLabel} style={{ display: "flex", gap: 4, width, height }}>
         <SkiaMeter
           value={leftLinear * 100}
           min={0}
@@ -312,13 +385,8 @@ export function SkiaVUMeter({
           showPeak={true}
           segments={20}
           segmentGap={1}
-          colors={[
-            [0.0, 0.8, 0.3, 1.0],
-            [0.0, 0.8, 0.3, 1.0],
-            [0.8, 0.8, 0.0, 1.0],
-            [1.0, 0.4, 0.0, 1.0],
-            [1.0, 0.0, 0.0, 1.0],
-          ]}
+          colors={VU_STEREO_COLORS}
+          aria-label="Left"
         />
         <SkiaMeter
           value={rightLinear * 100}
@@ -331,13 +399,8 @@ export function SkiaVUMeter({
           showPeak={true}
           segments={20}
           segmentGap={1}
-          colors={[
-            [0.0, 0.8, 0.3, 1.0],
-            [0.0, 0.8, 0.3, 1.0],
-            [0.8, 0.8, 0.0, 1.0],
-            [1.0, 0.4, 0.0, 1.0],
-            [1.0, 0.0, 0.0, 1.0],
-          ]}
+          colors={VU_STEREO_COLORS}
+          aria-label="Right"
         />
       </div>
     )
@@ -357,14 +420,8 @@ export function SkiaVUMeter({
       showPeak={true}
       segments={30}
       segmentGap={1}
-      colors={[
-        [0.0, 0.8, 0.3, 1.0],
-        [0.0, 0.8, 0.3, 1.0],
-        [0.0, 0.8, 0.3, 1.0],
-        [0.8, 0.8, 0.0, 1.0],
-        [1.0, 0.4, 0.0, 1.0],
-        [1.0, 0.0, 0.0, 1.0],
-      ]}
+      colors={VU_MONO_COLORS}
+      aria-label={ariaLabel}
     />
   )
 }

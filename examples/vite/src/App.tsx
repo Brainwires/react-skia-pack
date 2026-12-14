@@ -20,7 +20,7 @@ function App() {
   const [sliderValue, setSliderValue] = useState(50)
 
   return (
-    <SkiaProvider wasmPath="/canvaskit/">
+    <SkiaProvider wasmPath="/wasm/canvaskit/">
       <div>
         <h1>Vite + React + Skia</h1>
 
@@ -28,11 +28,10 @@ function App() {
           <h2>Line Chart</h2>
           <div style={{ display: "flex", justifyContent: "center", margin: "20px 0" }}>
             <LineChart
-              data={lineData}
+              series={[{ name: "sin(x)", data: lineData }]}
               width={500}
               height={300}
               showGrid
-              strokeWidth={2}
             />
           </div>
         </div>

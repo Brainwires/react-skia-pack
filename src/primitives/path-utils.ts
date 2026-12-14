@@ -1,58 +1,63 @@
 /**
  * Path utilities for Skia
  * Bezier curves, path operations, and path generation
+ *
+ * Since CanvasKit 0.41, `Path` objects are immutable. Incremental construction
+ * goes through a `PathBuilder`; the `create*Path` / `*Path` generators below
+ * return finished, immutable `Path` objects that the caller must `delete()`.
  */
 
-import type { CanvasKit, Path } from "canvaskit-wasm"
+import type { CanvasKit, Path, PathBuilder } from "canvaskit-wasm"
 import type { Point } from "../utils/geometry"
 
-// Create an empty path
-export function createPath(ck: CanvasKit): Path {
-  return new ck.Path()
+// Create an empty path builder. Call `.detachAndDelete()` on it to obtain an
+// immutable Path (which the caller must delete) and free the builder.
+export function createPath(ck: CanvasKit): PathBuilder {
+  return new ck.PathBuilder()
 }
 
 // Move to a point
-export function moveTo(path: Path, x: number, y: number): Path {
-  path.moveTo(x, y)
-  return path
+export function moveTo(builder: PathBuilder, x: number, y: number): PathBuilder {
+  builder.moveTo(x, y)
+  return builder
 }
 
 // Line to a point
-export function lineTo(path: Path, x: number, y: number): Path {
-  path.lineTo(x, y)
-  return path
+export function lineTo(builder: PathBuilder, x: number, y: number): PathBuilder {
+  builder.lineTo(x, y)
+  return builder
 }
 
 // Quadratic bezier curve
 export function quadTo(
-  path: Path,
+  builder: PathBuilder,
   cpx: number,
   cpy: number,
   x: number,
   y: number
-): Path {
-  path.quadTo(cpx, cpy, x, y)
-  return path
+): PathBuilder {
+  builder.quadTo(cpx, cpy, x, y)
+  return builder
 }
 
 // Cubic bezier curve
 export function cubicTo(
-  path: Path,
+  builder: PathBuilder,
   cp1x: number,
   cp1y: number,
   cp2x: number,
   cp2y: number,
   x: number,
   y: number
-): Path {
-  path.cubicTo(cp1x, cp1y, cp2x, cp2y, x, y)
-  return path
+): PathBuilder {
+  builder.cubicTo(cp1x, cp1y, cp2x, cp2y, x, y)
+  return builder
 }
 
 // Close the current contour
-export function closePath(path: Path): Path {
-  path.close()
-  return path
+export function closePath(builder: PathBuilder): PathBuilder {
+  builder.close()
+  return builder
 }
 
 // Create a path from an array of points
@@ -61,16 +66,16 @@ export function pathFromPoints(
   points: Point[],
   closed: boolean = false
 ): Path {
-  const path = new ck.Path()
-  if (points.length === 0) return path
+  const builder = new ck.PathBuilder()
+  if (points.length === 0) return builder.detachAndDelete()
 
-  path.moveTo(points[0].x, points[0].y)
+  builder.moveTo(points[0].x, points[0].y)
   for (let i = 1; i < points.length; i++) {
-    path.lineTo(points[i].x, points[i].y)
+    builder.lineTo(points[i].x, points[i].y)
   }
 
-  if (closed) path.close()
-  return path
+  if (closed) builder.close()
+  return builder.detachAndDelete()
 }
 
 // Create a smooth path through points using Catmull-Rom splines
@@ -80,16 +85,16 @@ export function smoothPathFromPoints(
   tension: number = 1,
   closed: boolean = false
 ): Path {
-  const path = new ck.Path()
-  if (points.length < 2) return path
+  const builder = new ck.PathBuilder()
+  if (points.length < 2) return builder.detachAndDelete()
 
   if (points.length === 2) {
-    path.moveTo(points[0].x, points[0].y)
-    path.lineTo(points[1].x, points[1].y)
-    return path
+    builder.moveTo(points[0].x, points[0].y)
+    builder.lineTo(points[1].x, points[1].y)
+    return builder.detachAndDelete()
   }
 
-  path.moveTo(points[0].x, points[0].y)
+  builder.moveTo(points[0].x, points[0].y)
 
   for (let i = 0; i < points.length - 1; i++) {
     const p0 = points[Math.max(0, i - 1)]
@@ -103,11 +108,11 @@ export function smoothPathFromPoints(
     const cp2x = p2.x - ((p3.x - p1.x) / 6) * tension
     const cp2y = p2.y - ((p3.y - p1.y) / 6) * tension
 
-    path.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
+    builder.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
   }
 
-  if (closed) path.close()
-  return path
+  if (closed) builder.close()
+  return builder.detachAndDelete()
 }
 
 // Create a rounded polygon path
@@ -116,8 +121,20 @@ export function roundedPolygonPath(
   points: Point[],
   radius: number
 ): Path {
-  const path = new ck.Path()
-  if (points.length < 3) return path
+  const builder = new ck.PathBuilder()
+
+  // Drop consecutive duplicate points (including last == first): a zero-length
+  // edge would normalize to NaN.
+  const pts: Point[] = []
+  for (const p of points) {
+    const last = pts[pts.length - 1]
+    if (!last || last.x !== p.x || last.y !== p.y) pts.push(p)
+  }
+  while (pts.length > 1 && pts[0].x === pts[pts.length - 1].x && pts[0].y === pts[pts.length - 1].y) {
+    pts.pop()
+  }
+  points = pts
+  if (points.length < 3) return builder.detachAndDelete()
 
   for (let i = 0; i < points.length; i++) {
     const prev = points[(i - 1 + points.length) % points.length]
@@ -137,24 +154,24 @@ export function roundedPolygonPath(
     v2.y /= len2
 
     // Calculate the corner radius (limited by edge lengths)
-    const r = Math.min(radius, len1 / 2, len2 / 2)
+    const r = Math.max(0, Math.min(radius, len1 / 2, len2 / 2))
 
     // Start and end points of the arc
     const start = { x: curr.x + v1.x * r, y: curr.y + v1.y * r }
     const end = { x: curr.x + v2.x * r, y: curr.y + v2.y * r }
 
     if (i === 0) {
-      path.moveTo(start.x, start.y)
+      builder.moveTo(start.x, start.y)
     } else {
-      path.lineTo(start.x, start.y)
+      builder.lineTo(start.x, start.y)
     }
 
     // Use arc
-    path.arcToTangent(curr.x, curr.y, end.x, end.y, r)
+    builder.arcToTangent(curr.x, curr.y, end.x, end.y, r)
   }
 
-  path.close()
-  return path
+  builder.close()
+  return builder.detachAndDelete()
 }
 
 // Create a wave path
@@ -167,18 +184,18 @@ export function wavePath(
   frequency: number,
   phase: number = 0
 ): Path {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
   const steps = Math.ceil(width / 2) // 2 pixels per step
 
-  path.moveTo(x, y + amplitude * Math.sin(phase))
+  builder.moveTo(x, y + amplitude * Math.sin(phase))
 
   for (let i = 1; i <= steps; i++) {
     const px = x + (i / steps) * width
     const py = y + amplitude * Math.sin(phase + (i / steps) * frequency * Math.PI * 2)
-    path.lineTo(px, py)
+    builder.lineTo(px, py)
   }
 
-  return path
+  return builder.detachAndDelete()
 }
 
 // Create a zigzag path
@@ -190,19 +207,25 @@ export function zigzagPath(
   amplitude: number,
   segments: number
 ): Path {
-  const path = new ck.Path()
-  const segmentWidth = width / segments
+  const builder = new ck.PathBuilder()
+  segments = Math.floor(segments)
 
-  path.moveTo(x, y)
+  builder.moveTo(x, y)
+  if (!(segments > 0)) {
+    // No segments: a straight line
+    builder.lineTo(x + width, y)
+    return builder.detachAndDelete()
+  }
+  const segmentWidth = width / segments
 
   for (let i = 0; i < segments; i++) {
     const px = x + (i + 0.5) * segmentWidth
     const py = y + (i % 2 === 0 ? amplitude : -amplitude)
-    path.lineTo(px, py)
+    builder.lineTo(px, py)
   }
 
-  path.lineTo(x + width, y)
-  return path
+  builder.lineTo(x + width, y)
+  return builder.detachAndDelete()
 }
 
 // Create a spiral path
@@ -215,7 +238,8 @@ export function spiralPath(
   turns: number,
   steps: number = 100
 ): Path {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
+  steps = Math.max(1, Math.floor(steps) || 1)
   const angleStep = (turns * Math.PI * 2) / steps
   const radiusStep = (endRadius - startRadius) / steps
 
@@ -226,13 +250,13 @@ export function spiralPath(
     const py = cy + radius * Math.sin(angle)
 
     if (i === 0) {
-      path.moveTo(px, py)
+      builder.moveTo(px, py)
     } else {
-      path.lineTo(px, py)
+      builder.lineTo(px, py)
     }
   }
 
-  return path
+  return builder.detachAndDelete()
 }
 
 // Create a heart shape path
@@ -242,37 +266,37 @@ export function heartPath(
   cy: number,
   size: number
 ): Path {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
   const s = size / 2
 
-  path.moveTo(cx, cy + s * 0.3)
+  builder.moveTo(cx, cy + s * 0.3)
 
   // Left curve
-  path.cubicTo(
+  builder.cubicTo(
     cx - s * 0.5, cy - s * 0.3,
     cx - s, cy - s * 0.3,
     cx - s, cy + s * 0.1
   )
-  path.cubicTo(
+  builder.cubicTo(
     cx - s, cy + s * 0.6,
     cx, cy + s,
     cx, cy + s
   )
 
   // Right curve
-  path.cubicTo(
+  builder.cubicTo(
     cx, cy + s,
     cx + s, cy + s * 0.6,
     cx + s, cy + s * 0.1
   )
-  path.cubicTo(
+  builder.cubicTo(
     cx + s, cy - s * 0.3,
     cx + s * 0.5, cy - s * 0.3,
     cx, cy + s * 0.3
   )
 
-  path.close()
-  return path
+  builder.close()
+  return builder.detachAndDelete()
 }
 
 // Create an arrow path
@@ -285,31 +309,28 @@ export function arrowPath(
   headLength: number = 10,
   headWidth: number = 6
 ): Path {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
 
   // Calculate angle
   const angle = Math.atan2(y2 - y1, x2 - x1)
 
-  // Arrow head points
-  const leftAngle = angle + Math.PI - Math.PI / 6
-  const rightAngle = angle + Math.PI + Math.PI / 6
+  // Arrow head: base sits headLength back from the tip, spanning headWidth
+  const baseX = x2 - headLength * Math.cos(angle)
+  const baseY = y2 - headLength * Math.sin(angle)
+  const halfWidth = headWidth / 2
+  const perpX = -Math.sin(angle) * halfWidth
+  const perpY = Math.cos(angle) * halfWidth
 
-  path.moveTo(x1, y1)
-  path.lineTo(x2, y2)
+  builder.moveTo(x1, y1)
+  builder.lineTo(x2, y2)
 
   // Arrow head
-  path.moveTo(x2, y2)
-  path.lineTo(
-    x2 + headLength * Math.cos(leftAngle),
-    y2 + headLength * Math.sin(leftAngle)
-  )
-  path.moveTo(x2, y2)
-  path.lineTo(
-    x2 + headLength * Math.cos(rightAngle),
-    y2 + headLength * Math.sin(rightAngle)
-  )
+  builder.moveTo(x2, y2)
+  builder.lineTo(baseX + perpX, baseY + perpY)
+  builder.moveTo(x2, y2)
+  builder.lineTo(baseX - perpX, baseY - perpY)
 
-  return path
+  return builder.detachAndDelete()
 }
 
 // Create a rounded rectangle path
@@ -321,25 +342,25 @@ export function roundedRectPath(
   height: number,
   radius: number | [number, number, number, number]
 ): Path {
-  const path = new ck.Path()
+  const builder = new ck.PathBuilder()
   const r = typeof radius === "number"
     ? [radius, radius, radius, radius]
     : radius
 
   const [tl, tr, br, bl] = r
 
-  path.moveTo(x + tl, y)
-  path.lineTo(x + width - tr, y)
-  if (tr > 0) path.arcToTangent(x + width, y, x + width, y + tr, tr)
-  path.lineTo(x + width, y + height - br)
-  if (br > 0) path.arcToTangent(x + width, y + height, x + width - br, y + height, br)
-  path.lineTo(x + bl, y + height)
-  if (bl > 0) path.arcToTangent(x, y + height, x, y + height - bl, bl)
-  path.lineTo(x, y + tl)
-  if (tl > 0) path.arcToTangent(x, y, x + tl, y, tl)
-  path.close()
+  builder.moveTo(x + tl, y)
+  builder.lineTo(x + width - tr, y)
+  if (tr > 0) builder.arcToTangent(x + width, y, x + width, y + tr, tr)
+  builder.lineTo(x + width, y + height - br)
+  if (br > 0) builder.arcToTangent(x + width, y + height, x + width - br, y + height, br)
+  builder.lineTo(x + bl, y + height)
+  if (bl > 0) builder.arcToTangent(x, y + height, x, y + height - bl, bl)
+  builder.lineTo(x, y + tl)
+  if (tl > 0) builder.arcToTangent(x, y, x + tl, y, tl)
+  builder.close()
 
-  return path
+  return builder.detachAndDelete()
 }
 
 // Get path bounds
@@ -363,7 +384,8 @@ export function pointInPath(path: Path, x: number, y: number): boolean {
   return path.contains(x, y)
 }
 
-// Combine multiple paths
+// Combine multiple paths (returns a new Path that must be deleted by caller;
+// the input paths are not modified)
 export function combinePaths(
   ck: CanvasKit,
   paths: Path[],
@@ -380,40 +402,95 @@ export function combinePaths(
   }
 
   // Start with a copy of the first path
-  const result = paths[0].copy()
+  let result = paths[0].copy()
 
   for (let i = 1; i < paths.length; i++) {
-    // op() mutates the path in place and returns boolean success
-    const success = result.op(paths[i], ops[operation])
-    if (!success) {
+    // MakeFromOp() returns a new Path, or null if the operation failed.
+    // (Path.makeCombined() is declared in the 0.42 typings but is not present
+    // in the published canvaskit-wasm 0.42 builds, so use the static factory.)
+    const next = ck.Path.MakeFromOp(result, paths[i], ops[operation])
+    if (!next) {
       // If operation failed, return what we have so far
       break
     }
+    result.delete()
+    result = next
   }
 
   return result
 }
 
-// Transform a path
+// Transform a path (returns a new Path that must be deleted by caller)
 export function transformPath(
+  ck: CanvasKit,
   path: Path,
   matrix: number[]
 ): Path {
-  const copy = path.copy()
-  copy.transform(matrix)
-  return copy
+  const builder = new ck.PathBuilder(path)
+  builder.transform(matrix)
+  return builder.detachAndDelete()
 }
 
-// Dash a path
+// Dash a path: returns a new Path made of the "on" segments of the dash
+// pattern (like PathEffect.MakeDash), which the caller must delete.
+// `intervals` alternates on/off lengths and must have an even, non-zero
+// length with a positive sum; otherwise an unmodified copy is returned.
 export function dashPath(
   ck: CanvasKit,
   path: Path,
   intervals: number[],
   phase: number = 0
 ): Path {
-  const effect = ck.PathEffect.MakeDash(intervals, phase)
-  const newPath = path.copy()
-  // Note: CanvasKit doesn't have direct path dashing,
-  // dash effect is applied via paint
-  return newPath
+  const total = intervals.reduce((sum, v) => sum + v, 0)
+  if (
+    intervals.length === 0 ||
+    intervals.length % 2 !== 0 ||
+    intervals.some((v) => !(v >= 0) || !Number.isFinite(v)) ||
+    !(total > 0)
+  ) {
+    return path.copy()
+  }
+
+  // Native fast path for a simple on/off pattern
+  if (intervals.length === 2) {
+    return path.makeDashed(intervals[0], intervals[1], phase) ?? path.copy()
+  }
+
+  // General pattern: walk each contour and extract the "on" segments.
+  // As with Skia's dash effect, the pattern restarts (at `phase`) per contour.
+  const builder = new ck.PathBuilder()
+  const iter = new ck.ContourMeasureIter(path, false, 1)
+  try {
+    const startPhase = ((phase % total) + total) % total
+    for (let contour = iter.next(); contour; contour = iter.next()) {
+      try {
+        const length = contour.length()
+        // Locate the interval containing startPhase
+        let index = 0
+        let offset = startPhase
+        while (offset >= intervals[index]) {
+          offset -= intervals[index]
+          index = (index + 1) % intervals.length
+        }
+        let distance = 0
+        let remaining = intervals[index] - offset
+        while (distance < length) {
+          const end = Math.min(length, distance + remaining)
+          if (index % 2 === 0 && end > distance) {
+            const segment = contour.getSegment(distance, end, true)
+            builder.addPath(segment)
+            segment.delete()
+          }
+          distance = end
+          index = (index + 1) % intervals.length
+          remaining = intervals[index]
+        }
+      } finally {
+        contour.delete()
+      }
+    }
+  } finally {
+    iter.delete()
+  }
+  return builder.detachAndDelete()
 }

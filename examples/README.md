@@ -8,7 +8,7 @@ Complete working examples demonstrating how to use `@brainwires/react-skia-pack`
 Full Next.js 16 application with App Router showing:
 - Multiple chart types (Bar, Line, Pie)
 - Interactive widgets (Slider, Knob)
-- Server Components + Client Components
+- Server Components (rendering charts, calling `/utils`) + Client Components
 - Tailwind CSS styling
 
 **Start:**
@@ -39,6 +39,7 @@ Complete dashboard application featuring:
 - Interactive controls
 - Responsive layout
 - Auto-refresh functionality
+- A stress page with 30+ canvases (`/stress/`) for the WebGL context budget and context loss
 
 **Start:**
 ```bash
@@ -68,16 +69,18 @@ All examples use the same package:
 npm install @brainwires/react-skia-pack
 ```
 
-WASM files are automatically copied during `postinstall`.
+Each example's `postinstall` script runs `react-skia-pack copy-wasm`, which copies the CanvasKit WASM
+files and the default font (Inter) into `public/wasm/canvaskit/` (served at `/wasm/canvaskit/`, the
+default `wasmPath`).
 
 ## Quick Comparison
 
 | Example | Framework | Use Case | Complexity |
 |---------|-----------|----------|------------|
-| Next.js | Next.js 16 | Full-featured app | ⭐⭐⭐ |
-| Vite | Vite 5 + React | Simple integration | ⭐ |
-| Dashboard | Vite + React | Real-world app | ⭐⭐⭐⭐ |
-| Custom Charts | Vite + React | Advanced usage | ⭐⭐⭐⭐⭐ |
+| Next.js | Next.js 16 + React 19 | Full-featured app | ⭐⭐⭐ |
+| Vite | Vite 7 + React 19 | Simple integration | ⭐ |
+| Dashboard | Vite 7 + React 19 | Real-world app, WebGL budget stress page | ⭐⭐⭐⭐ |
+| Custom Charts | Vite 7 + React 19 | Advanced usage | ⭐⭐⭐⭐⭐ |
 
 ## Common Patterns
 
@@ -87,7 +90,7 @@ import { SkiaProvider } from "@brainwires/react-skia-pack"
 
 function App() {
   return (
-    <SkiaProvider wasmPath="/canvaskit/">
+    <SkiaProvider wasmPath="/wasm/canvaskit/">
       {/* Your components */}
     </SkiaProvider>
   )

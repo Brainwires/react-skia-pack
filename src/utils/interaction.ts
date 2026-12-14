@@ -38,10 +38,14 @@ export function normalizePointerEvent(
 ): PointerEventData {
   const rect = canvas.getBoundingClientRect()
   const dpr = window.devicePixelRatio || 1
+  // A hidden / zero-sized canvas has rect.width === 0; fall back to plain CSS
+  // offsets instead of producing Infinity/NaN.
+  const scaleX = rect.width > 0 && canvas.width > 0 ? canvas.width / rect.width / dpr : 1
+  const scaleY = rect.height > 0 && canvas.height > 0 ? canvas.height / rect.height / dpr : 1
 
   return {
-    x: (e.clientX - rect.left) * (canvas.width / rect.width) / dpr,
-    y: (e.clientY - rect.top) * (canvas.height / rect.height) / dpr,
+    x: (e.clientX - rect.left) * scaleX,
+    y: (e.clientY - rect.top) * scaleY,
     pressure: e.pressure,
     pointerId: e.pointerId,
     pointerType: e.pointerType as "mouse" | "touch" | "pen",

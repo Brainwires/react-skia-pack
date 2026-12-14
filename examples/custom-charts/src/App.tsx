@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from "react"
 import { SkiaProvider, SkiaCanvas, SkiaInteractiveCanvas } from "@brainwires/react-skia-pack"
-import { drawCircle, drawRect, drawPath, createLinearGradient } from "@brainwires/react-skia-pack/primitives"
-import { hexToRgba } from "@brainwires/react-skia-pack/utils"
-import type { CanvasKit, Canvas, Paint } from "canvaskit-wasm"
+import { drawCircle, drawRoundedRect, createLinearGradient } from "@brainwires/react-skia-pack/primitives"
+import type { CanvasKit, Canvas } from "canvaskit-wasm"
 import "./App.css"
 
 // Custom Animated Wave Chart
@@ -29,11 +28,12 @@ function WaveChart({ width, height }: { width: number; height: number }) {
       ]
     )
     paint.setShader(gradient)
-    drawRect(canvas, canvasKit, 0, 0, width, height, paint)
+    drawRoundedRect(canvas, canvasKit, 0, 0, width, height, 12, paint)
     paint.setShader(null)
+    gradient.delete()
 
     // Draw wave
-    const path = new canvasKit.Path()
+    const pathBuilder = new canvasKit.PathBuilder()
     const points = 100
     const amplitude = 60
     const centerY = height / 2
@@ -44,15 +44,16 @@ function WaveChart({ width, height }: { width: number; height: number }) {
       const y = centerY + Math.sin(t) * amplitude
 
       if (i === 0) {
-        path.moveTo(x, y)
+        pathBuilder.moveTo(x, y)
       } else {
-        path.lineTo(x, y)
+        pathBuilder.lineTo(x, y)
       }
     }
 
     paint.setStyle(canvasKit.PaintStyle.Stroke)
     paint.setStrokeWidth(3)
     paint.setColor(canvasKit.Color(100, 200, 255, 1.0))
+    const path = pathBuilder.detachAndDelete()
     canvas.drawPath(path, paint)
 
     // Add glow effect
@@ -64,7 +65,7 @@ function WaveChart({ width, height }: { width: number; height: number }) {
     paint.delete()
   }
 
-  return <SkiaCanvas width={width} height={height} draw={draw} />
+  return <SkiaCanvas width={width} height={height} onDraw={draw} aria-label="Animated sine wave" />
 }
 
 // Custom Interactive Donut Chart
@@ -96,11 +97,12 @@ function InteractiveDonut({ width, height }: { width: number; height: number }) 
       const paint = new canvasKit.Paint()
       paint.setStyle(canvasKit.PaintStyle.Fill)
       paint.setAntiAlias(true)
-      paint.setColor(canvasKit.Color(...item.color.map((c, i) => i === 3 ? c : c * 255)))
+      const [r, g, b, a] = item.color
+      paint.setColor(canvasKit.Color4f(r, g, b, a))
 
       // Draw arc
-      const path = new canvasKit.Path()
-      path.addArc(
+      const pathBuilder = new canvasKit.PathBuilder()
+      pathBuilder.addArc(
         canvasKit.LTRBRect(
           centerX - radius,
           centerY - radius,
@@ -112,12 +114,12 @@ function InteractiveDonut({ width, height }: { width: number; height: number }) 
       )
       
       const innerAngle = startAngle + sweepAngle
-      path.lineTo(
+      pathBuilder.lineTo(
         centerX + Math.cos((innerAngle * Math.PI) / 180) * innerRadius,
         centerY + Math.sin((innerAngle * Math.PI) / 180) * innerRadius
       )
 
-      path.addArc(
+      pathBuilder.addArc(
         canvasKit.LTRBRect(
           centerX - innerRadius,
           centerY - innerRadius,
@@ -127,8 +129,9 @@ function InteractiveDonut({ width, height }: { width: number; height: number }) 
         startAngle + sweepAngle,
         -sweepAngle
       )
-      path.close()
+      pathBuilder.close()
 
+      const path = pathBuilder.detachAndDelete()
       canvas.drawPath(path, paint)
 
       path.delete()
@@ -169,7 +172,8 @@ function InteractiveDonut({ width, height }: { width: number; height: number }) 
     <SkiaInteractiveCanvas
       width={width}
       height={height}
-      draw={draw}
+      onDraw={draw}
+      aria-label="Donut chart with four segments"
       onPointerMove={handlePointerMove}
       onPointerLeave={() => setHoveredIndex(null)}
     />
@@ -210,7 +214,7 @@ function ParticleSystem({ width, height }: { width: number; height: number }) {
 
     // Draw background
     paint.setColor(canvasKit.Color(10, 10, 20, 1.0))
-    drawRect(canvas, canvasKit, 0, 0, width, height, paint)
+    drawRoundedRect(canvas, canvasKit, 0, 0, width, height, 12, paint)
 
     // Draw particles
     particlesRef.current.forEach((particle) => {
@@ -234,9 +238,10 @@ function ParticleSystem({ width, height }: { width: number; height: number }) {
           const alpha = (1 - dist / 100) * 0.3
           paint.setColor(canvasKit.Color(100, 200, 255, alpha))
           
-          const path = new canvasKit.Path()
-          path.moveTo(p1.x, p1.y)
-          path.lineTo(p2.x, p2.y)
+          const pathBuilder = new canvasKit.PathBuilder()
+          pathBuilder.moveTo(p1.x, p1.y)
+          pathBuilder.lineTo(p2.x, p2.y)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, paint)
           path.delete()
         }
@@ -246,12 +251,13 @@ function ParticleSystem({ width, height }: { width: number; height: number }) {
     paint.delete()
   }
 
-  return <SkiaCanvas width={width} height={height} draw={draw} />
+  // Particles move in a ref (no React re-render), so redraw every frame with `animate`.
+  return <SkiaCanvas width={width} height={height} onDraw={draw} animate aria-label="Particle network" />
 }
 
 function App() {
   return (
-    <SkiaProvider wasmPath="/canvaskit/">
+    <SkiaProvider wasmPath="/wasm/canvaskit/">
       <div className="app">
         <h1>Custom Skia Visualizations</h1>
         

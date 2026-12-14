@@ -4,7 +4,7 @@ This example demonstrates how to use `@brainwires/react-skia-pack` with Vite and
 
 ## Features
 
-- ✅ Vite 5
+- ✅ Vite 7
 - ✅ React 19
 - ✅ TypeScript
 - ✅ Hot Module Replacement (HMR)
@@ -35,7 +35,9 @@ npm run preview
 
 ### 1. WASM File Serving
 
-WASM files are automatically copied to `public/canvaskit/` during postinstall.
+The CanvasKit WASM files and the default font (Inter) are copied to `public/wasm/canvaskit/` by the
+`postinstall` script (`react-skia-pack copy-wasm`).
+`SkiaProvider` loads them from `/wasm/canvaskit/` by default.
 
 Vite serves files from `public/` automatically.
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import {
   SkiaInteractiveCanvas,
@@ -9,11 +9,21 @@ import {
 } from "../skia-interactive-canvas"
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { clamp } from "../utils/geometry"
-import { roundToStep } from "../utils/math"
 import { drawRoundedRect } from "../primitives/shapes"
-import { drawText, createFont } from "../primitives/text"
-import { useAnimation, easing } from "../utils/animation"
+import { drawText, createFont, getFontMetrics } from "../primitives/text"
+import { textWidth } from "../internal/text-width"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
 import { keyToDirection, directionToValue } from "../utils/interaction"
+import {
+  DEFAULT_ACCENT,
+  drawFocusRingCircle,
+  formatInteger,
+  snapToStep,
+  useFocusVisible,
+  valueToRatio,
+  widgetLabel
+} from "./widget-utils"
 
 export interface SkiaSliderProps {
   value: number
@@ -34,8 +44,19 @@ export interface SkiaSliderProps {
   fillColor?: ColorTuple
   thumbColor?: ColorTuple
   thumbRadius?: number
+  /**
+   * Formats the value for the on-canvas label. When provided, it is also used
+   * for `aria-valuetext`.
+   */
   formatValue?: (value: number) => string
+  /** Accessible name for the slider. */
+  "aria-label"?: string
+  /** Id of the element that labels the slider. */
+  "aria-labelledby"?: string
 }
+
+/** Gap between the thumb (or its focus ring) and the value label above it. */
+const VALUE_LABEL_GAP = 4
 
 export function SkiaSlider({
   value,
@@ -56,11 +77,21 @@ export function SkiaSlider({
   fillColor,
   thumbColor,
   thumbRadius = 8,
-  formatValue = (v) => v.toFixed(0)
+  formatValue,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy
 }: SkiaSliderProps) {
   const [isDragging, setIsDragging] = useState(false)
   const [hoverValue, setHoverValue] = useState<number | null>(null)
   const lastValueRef = useRef(value)
+  const { focused, onFocus, onBlur } = useFocusVisible()
+  const format = formatValue ?? formatInteger
+
+  // Keep the last-emitted value in sync with the controlled prop, so a click at
+  // the old position after an external change still fires onChange.
+  useEffect(() => {
+    if (!isDragging) lastValueRef.current = value
+  }, [value, isDragging])
 
   // Animate thumb position
   const [animatedValue] = useAnimation(value, {
@@ -75,11 +106,11 @@ export function SkiaSlider({
   // Calculate thumb position from value
   const getThumbPosition = useCallback(
     (val: number) => {
-      const percent = (val - min) / (max - min)
+      const percent = valueToRatio(val, min, max)
       if (isHorizontal) {
-        return thumbRadius + percent * (width - thumbRadius * 2)
+        return thumbRadius + percent * Math.max(0, width - thumbRadius * 2)
       } else {
-        return height - thumbRadius - percent * (height - thumbRadius * 2)
+        return height - thumbRadius - percent * Math.max(0, height - thumbRadius * 2)
       }
     },
     [min, max, width, height, thumbRadius, isHorizontal]
@@ -90,13 +121,13 @@ export function SkiaSlider({
     (x: number, y: number) => {
       let percent: number
       if (isHorizontal) {
-        percent = (x - thumbRadius) / (width - thumbRadius * 2)
+        percent = (x - thumbRadius) / Math.max(1, width - thumbRadius * 2)
       } else {
-        percent = 1 - (y - thumbRadius) / (height - thumbRadius * 2)
+        percent = 1 - (y - thumbRadius) / Math.max(1, height - thumbRadius * 2)
       }
-      percent = clamp(percent, 0, 1)
+      percent = clamp(Number.isFinite(percent) ? percent : 0, 0, 1)
       const rawValue = min + percent * (max - min)
-      return roundToStep(rawValue, step)
+      return snapToStep(rawValue, step, min, max)
     },
     [min, max, step, width, height, thumbRadius, isHorizontal]
   )
@@ -105,13 +136,14 @@ export function SkiaSlider({
     (e: PointerEventData) => {
       if (disabled) return
       setIsDragging(true)
+      lastValueRef.current = value
       const newValue = getValueFromPosition(e.x, e.y)
       if (newValue !== lastValueRef.current) {
         lastValueRef.current = newValue
         onChange?.(newValue)
       }
     },
-    [disabled, getValueFromPosition, onChange]
+    [disabled, value, getValueFromPosition, onChange]
   )
 
   const handlePointerMove = useCallback(
@@ -144,23 +176,30 @@ export function SkiaSlider({
     (e: React.KeyboardEvent) => {
       if (disabled) return
 
+      const bigStep = Math.max(step, Math.abs(max - min) / 10)
+      let next: number | null = null
       const direction = keyToDirection(e.key)
       if (direction) {
-        e.preventDefault()
-        const delta = directionToValue(direction, orientation) * step
-        const newValue = clamp(value + delta, min, max)
-        if (newValue !== value) {
-          onChange?.(newValue)
-          onChangeEnd?.(newValue)
-        }
+        next = value + directionToValue(direction, orientation) * step
+      } else if (e.key === "PageUp") {
+        next = value + bigStep
+      } else if (e.key === "PageDown") {
+        next = value - bigStep
       } else if (e.key === "Home") {
-        e.preventDefault()
-        onChange?.(min)
-        onChangeEnd?.(min)
+        next = min
       } else if (e.key === "End") {
-        e.preventDefault()
-        onChange?.(max)
-        onChangeEnd?.(max)
+        next = max
+      }
+      if (next === null) return
+
+      e.preventDefault()
+      // Home/End land exactly on the bounds; steps snap to the grid from min
+      const newValue =
+        e.key === "Home" || e.key === "End" ? clamp(next, min, max) : snapToStep(next, step, min, max)
+      if (newValue !== value) {
+        lastValueRef.current = newValue
+        onChange?.(newValue)
+        onChangeEnd?.(newValue)
       }
     },
     [disabled, value, min, max, step, orientation, onChange, onChangeEnd]
@@ -168,7 +207,7 @@ export function SkiaSlider({
 
   // Calculate tick positions
   const ticks = useMemo(() => {
-    if (!showTicks) return []
+    if (!showTicks || !(tickCount > 0)) return []
     const result: number[] = []
     for (let i = 0; i <= tickCount; i++) {
       result.push(min + (i / tickCount) * (max - min))
@@ -192,7 +231,16 @@ export function SkiaSlider({
       canvas.clear(createColor(ck, [0, 0, 0, 0]))
 
       const thumbPos = getThumbPosition(animatedValue)
-      const centerY = h / 2
+      // Horizontal value label sits above the thumb: move the track down far
+      // enough that the label clears the largest (pressed + focus ring) thumb.
+      const valueFont = showValue ? createFont(ck, typeface, 12) : null
+      const valueMetrics = valueFont ? getFontMetrics(valueFont) : null
+      const maxThumbExtent = thumbRadius * 1.2 + 3
+      let centerY = h / 2
+      if (isHorizontal && valueMetrics) {
+        const needed = maxThumbExtent + VALUE_LABEL_GAP + valueMetrics.ascent + valueMetrics.descent
+        centerY = Math.max(h / 2, Math.min(needed, h - maxThumbExtent))
+      }
       const centerX = w / 2
 
       // Create paints
@@ -208,7 +256,7 @@ export function SkiaSlider({
           ck,
           disabled
             ? theme.textMuted
-            : fillColor || [0.2, 0.6, 1.0, 1.0]
+            : fillColor || DEFAULT_ACCENT
         )
       )
       fillPaint.setAntiAlias(true)
@@ -225,7 +273,7 @@ export function SkiaSlider({
       thumbPaint.setAntiAlias(true)
 
       const thumbBorderPaint = new ck.Paint()
-      thumbBorderPaint.setColor(createColor(ck, fillColor || [0.2, 0.6, 1.0, 1.0]))
+      thumbBorderPaint.setColor(createColor(ck, fillColor || DEFAULT_ACCENT))
       thumbBorderPaint.setStyle(ck.PaintStyle.Stroke)
       thumbBorderPaint.setStrokeWidth(2)
       thumbBorderPaint.setAntiAlias(true)
@@ -258,18 +306,25 @@ export function SkiaSlider({
 
         canvas.drawCircle(thumbPos, centerY, actualRadius, thumbPaint)
         canvas.drawCircle(thumbPos, centerY, actualRadius, thumbBorderPaint)
+        if (focused && !disabled) {
+          drawFocusRingCircle(canvas, ck, thumbPos, centerY, actualRadius + 3, fillColor || DEFAULT_ACCENT)
+        }
 
         // Draw value label
-        if (showValue) {
-          const font = createFont(ck, typeface, 12)
+        if (valueFont && valueMetrics) {
           const textPaint = new ck.Paint()
           textPaint.setColor(createColor(ck, theme.text))
           textPaint.setAntiAlias(true)
 
           const displayValue = hoverValue !== null && state.isHovering ? hoverValue : value
-          drawText(canvas, ck, formatValue(displayValue), thumbPos, centerY - 20, font, textPaint, "center")
+          const text = format(displayValue)
+          // Clear of the thumb (and its focus ring), kept inside the canvas
+          const thumbTop = centerY - (focused && !disabled ? actualRadius + 3 : actualRadius)
+          const baseline = Math.max(valueMetrics.ascent, thumbTop - VALUE_LABEL_GAP - valueMetrics.descent)
+          const halfWidth = textWidth(ck, text, valueFont, 7) / 2
+          const labelX = Math.max(halfWidth, Math.min(w - halfWidth, thumbPos))
+          drawText(canvas, ck, text, labelX, baseline, valueFont, textPaint, "center")
 
-          font.delete()
           textPaint.delete()
         }
       } else {
@@ -301,23 +356,26 @@ export function SkiaSlider({
 
         canvas.drawCircle(centerX, thumbPos, actualRadius, thumbPaint)
         canvas.drawCircle(centerX, thumbPos, actualRadius, thumbBorderPaint)
+        if (focused && !disabled) {
+          drawFocusRingCircle(canvas, ck, centerX, thumbPos, actualRadius + 3, fillColor || DEFAULT_ACCENT)
+        }
 
         // Draw value label
-        if (showValue) {
-          const font = createFont(ck, typeface, 12)
+        if (valueFont) {
+          const font = valueFont
           const textPaint = new ck.Paint()
           textPaint.setColor(createColor(ck, theme.text))
           textPaint.setAntiAlias(true)
 
           const displayValue = hoverValue !== null && state.isHovering ? hoverValue : value
-          drawText(canvas, ck, formatValue(displayValue), centerX + 24, thumbPos + 4, font, textPaint, "left")
+          drawText(canvas, ck, format(displayValue), centerX + 24, thumbPos + 4, font, textPaint, "left")
 
-          font.delete()
           textPaint.delete()
         }
       }
 
       // Cleanup
+      valueFont?.delete()
       trackPaint.delete()
       fillPaint.delete()
       thumbPaint.delete()
@@ -338,24 +396,33 @@ export function SkiaSlider({
       hoverValue,
       isDragging,
       getThumbPosition,
-      formatValue
+      format,
+      focused
     ]
   )
 
   return (
     <div
       role="slider"
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Slider")}
+      aria-labelledby={ariaLabelledBy}
       aria-valuenow={value}
       aria-valuemin={min}
       aria-valuemax={max}
+      aria-valuetext={formatValue ? formatValue(value) : undefined}
       aria-orientation={orientation}
       aria-disabled={disabled}
       tabIndex={disabled ? -1 : 0}
       onKeyDown={handleKeyDown}
+      onFocus={onFocus}
+      onBlur={onBlur}
       className={className}
+      // The focus indicator is drawn inside the canvas (see `focused`).
       style={{ outline: "none" }}
     >
       <SkiaInteractiveCanvas
+        // Decorative: the accessible element is the overlay / wrapper
+        role="presentation"
         width={width}
         height={height}
         onDraw={draw}

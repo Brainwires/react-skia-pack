@@ -6,7 +6,14 @@ import { SkiaCanvas } from "../skia-canvas"
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawRoundedRect } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
-import { useAnimation, easing } from "../utils/animation"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
+import { DEFAULT_ACCENT, widgetLabel } from "./widget-utils"
+
+const formatPercent = (v: number): string => `${Math.round(v)}%`
+
+/** Vertical space reserved above a linear bar for its value label. */
+const LINEAR_LABEL_SPACE = 18
 
 export interface SkiaProgressProps {
   value: number // 0-100
@@ -21,6 +28,10 @@ export interface SkiaProgressProps {
   animationDuration?: number
   strokeWidth?: number
   formatValue?: (value: number) => string
+  /** Accessible name for the progress bar. */
+  "aria-label"?: string
+  /** Id of the element that labels the progress bar. */
+  "aria-labelledby"?: string
 }
 
 export function SkiaProgress({
@@ -35,10 +46,12 @@ export function SkiaProgress({
   animate = true,
   animationDuration = 300,
   strokeWidth,
-  formatValue = (v) => `${Math.round(v)}%`
+  formatValue = formatPercent,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy
 }: SkiaProgressProps) {
-  // Clamp value to 0-100
-  const clampedValue = Math.max(0, Math.min(100, value))
+  // Clamp value to 0-100 (NaN -> 0)
+  const clampedValue = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
 
   // Animate value changes
   const [animatedValue] = useAnimation(clampedValue, {
@@ -47,9 +60,21 @@ export function SkiaProgress({
     immediate: !animate
   })
 
-  // Calculate dimensions based on variant
-  const actualHeight = height ?? (variant === "linear" ? 8 : width)
-  const actualStrokeWidth = strokeWidth ?? (variant === "linear" ? actualHeight : Math.max(4, width / 10))
+  // Calculate dimensions based on variant. A linear bar with showValue reserves
+  // space above the bar for the label (default canvas height grows to fit). If
+  // an explicit height is too small for that, the label is drawn over the bar.
+  const labelSpace =
+    variant === "linear" && showValue && (height === undefined || height >= LINEAR_LABEL_SPACE + 2)
+      ? LINEAR_LABEL_SPACE
+      : 0
+  const actualStrokeWidth =
+    strokeWidth ??
+    (variant === "linear"
+      ? height !== undefined
+        ? Math.max(1, height - labelSpace)
+        : 8
+      : Math.max(4, width / 10))
+  const actualHeight = height ?? (variant === "linear" ? actualStrokeWidth + labelSpace : width)
 
   const draw = useCallback(
     (canvas: Canvas, ck: CanvasKit, w: number, h: number, typeface: Typeface | null) => {
@@ -60,7 +85,7 @@ export function SkiaProgress({
       canvas.clear(createColor(ck, [0, 0, 0, 0]))
 
       // Colors
-      const progressColor = color || [0.2, 0.6, 1.0, 1.0] as ColorTuple
+      const progressColor: ColorTuple = color || DEFAULT_ACCENT
       const bgColor = trackColor || theme.grid
 
       const trackPaint = new ck.Paint()
@@ -78,7 +103,8 @@ export function SkiaProgress({
       if (variant === "linear") {
         // Linear progress bar
         const barHeight = actualStrokeWidth
-        const y = (h - barHeight) / 2
+        // Bar is centered in the area below the label space
+        const y = labelSpace + Math.max(0, (h - labelSpace - barHeight) / 2)
         const radius = barHeight / 2
 
         // Track
@@ -98,7 +124,8 @@ export function SkiaProgress({
             ck,
             formatValue(animatedValue),
             w / 2,
-            y - 8,
+            // Baseline inside the reserved label space, or centered on the bar
+            labelSpace > 0 ? labelSpace - 5 : h / 2 + 4,
             font,
             textPaint,
             "center"
@@ -202,16 +229,24 @@ export function SkiaProgress({
       fillPaint.delete()
       textPaint.delete()
     },
-    [animatedValue, variant, color, trackColor, showValue, actualStrokeWidth, formatValue]
+    [animatedValue, variant, color, trackColor, showValue, actualStrokeWidth, labelSpace, formatValue]
   )
 
   return (
-    <SkiaCanvas
-      width={width}
-      height={actualHeight}
+    <div
+      role="progressbar"
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Progress")}
+      aria-labelledby={ariaLabelledBy}
+      aria-valuenow={Math.round(clampedValue)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuetext={formatValue(clampedValue)}
       className={className}
-      onDraw={draw}
-    />
+      style={{ display: "inline-block", width, height: actualHeight, lineHeight: 0 }}
+    >
+      {/* Children of a progressbar are presentational */}
+      <SkiaCanvas width={width} height={actualHeight} onDraw={draw} role="presentation" />
+    </div>
   )
 }
 
@@ -224,6 +259,11 @@ export interface SkiaIndeterminateProgressProps {
   color?: ColorTuple
   trackColor?: ColorTuple
   strokeWidth?: number
+  /**
+   * Accessible name.
+   * @default "Loading"
+   */
+  "aria-label"?: string
 }
 
 export function SkiaIndeterminateProgress({
@@ -233,7 +273,8 @@ export function SkiaIndeterminateProgress({
   variant = "linear",
   color,
   trackColor,
-  strokeWidth
+  strokeWidth,
+  "aria-label": ariaLabel = "Loading"
 }: SkiaIndeterminateProgressProps) {
   const actualHeight = height ?? (variant === "linear" ? 4 : width)
   const actualStrokeWidth = strokeWidth ?? (variant === "linear" ? actualHeight : Math.max(4, width / 10))
@@ -247,7 +288,7 @@ export function SkiaIndeterminateProgress({
       // Clear background
       canvas.clear(createColor(ck, [0, 0, 0, 0]))
 
-      const progressColor = color || [0.2, 0.6, 1.0, 1.0] as ColorTuple
+      const progressColor: ColorTuple = color || DEFAULT_ACCENT
       const bgColor = trackColor || theme.grid
 
       const trackPaint = new ck.Paint()
@@ -315,6 +356,9 @@ export function SkiaIndeterminateProgress({
       className={className}
       onDraw={draw}
       animate={true}
+      // A progressbar without aria-valuenow is indeterminate
+      role="progressbar"
+      aria-label={ariaLabel}
     />
   )
 }

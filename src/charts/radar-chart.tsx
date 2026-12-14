@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
 import {
   createColor,
   getThemeColors,
@@ -37,6 +38,8 @@ export interface RadarChartProps {
   showValues?: boolean
   showLegend?: boolean
   labelOffset?: number
+  /** Accessible label for the canvas. Defaults to "Radar chart". */
+  "aria-label"?: string
 }
 
 export function RadarChart({
@@ -50,7 +53,8 @@ export function RadarChart({
   showLevels = true,
   showValues = false,
   showLegend = true,
-  labelOffset = 20
+  labelOffset = 20,
+  "aria-label": ariaLabel
 }: RadarChartProps) {
   // Get axis labels from first series
   const axisLabels = useMemo(() => {
@@ -62,11 +66,12 @@ export function RadarChart({
 
   // Calculate max value
   const maxValue = useMemo(() => {
-    if (maxProp !== undefined) return maxProp
+    // A usable max must be positive and finite; otherwise fall back to the data max, then 100
+    if (maxProp !== undefined && Number.isFinite(maxProp) && maxProp > 0) return maxProp
     let max = 0
     series.forEach((s) => {
       s.data.forEach((d) => {
-        if (d.value > max) max = d.value
+        if (Number.isFinite(d.value) && d.value > max) max = d.value
       })
     })
     return max || 100
@@ -190,7 +195,9 @@ export function RadarChart({
         const points: { x: number; y: number }[] = []
         s.data.forEach((d, i) => {
           const angle = startAngle + i * angleStep
-          const valueRadius = (d.value / maxValue) * radius
+          // Non-finite values are plotted at the centre
+          const value = Number.isFinite(d.value) ? d.value : 0
+          const valueRadius = (value / maxValue) * radius
           points.push(polarToCartesian(cx, cy, valueRadius, angle))
         })
 
@@ -201,13 +208,14 @@ export function RadarChart({
           fillPaint.setStyle(ck.PaintStyle.Fill)
           fillPaint.setAntiAlias(true)
 
-          const path = new ck.Path()
-          path.moveTo(points[0].x, points[0].y)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(points[0].x, points[0].y)
           for (let i = 1; i < points.length; i++) {
-            path.lineTo(points[i].x, points[i].y)
+            pathBuilder.lineTo(points[i].x, points[i].y)
           }
-          path.close()
+          pathBuilder.close()
 
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, fillPaint)
           path.delete()
           fillPaint.delete()
@@ -252,6 +260,7 @@ export function RadarChart({
           valuePaint.setAntiAlias(true)
 
           s.data.forEach((d, i) => {
+            if (!Number.isFinite(d.value)) return
             const angle = startAngle + i * angleStep
             const valueRadius = (d.value / maxValue) * radius + 12
             const pos = polarToCartesian(cx, cy, valueRadius, angle)
@@ -287,7 +296,7 @@ export function RadarChart({
           drawText(canvas, ck, label, legendX + 16, legendY + 2, legendFont, textPaint, "left")
           textPaint.delete()
 
-          legendX += 16 + label.length * 7 + 20
+          legendX += 16 + textWidth(ck, label, legendFont, 7) + 20
         })
 
         legendFont.delete()
@@ -302,6 +311,7 @@ export function RadarChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Radar chart"}
     />
   )
 }

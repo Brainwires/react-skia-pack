@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import {
   SkiaInteractiveCanvas,
@@ -10,13 +10,21 @@ import {
 import { createColor, getThemeColors, detectDarkMode, type ColorTuple } from "../utils/colors"
 import { drawArcRing, drawLine } from "../primitives/shapes"
 import { drawText, createFont } from "../primitives/text"
-import { useAnimation, easing } from "../utils/animation"
-import {
-  degreesToRadians,
-  radiansToDegrees,
-  roundToStep
-} from "../utils/math"
+import { easing } from "../utils/animation"
+import { useAnimation } from "../utils/animation-hooks"
+import { degreesToRadians } from "../utils/math"
 import { clamp, polarToCartesian } from "../utils/geometry"
+import {
+  DEFAULT_ACCENT,
+  drawFocusRingCircle,
+  formatInteger,
+  pointerAngle,
+  pointerToKnobAngle,
+  snapToStep,
+  useFocusVisible,
+  valueToRatio,
+  widgetLabel
+} from "./widget-utils"
 
 export interface SkiaKnobProps {
   value: number
@@ -46,7 +54,15 @@ export interface SkiaKnobProps {
    */
   interactionMode?: "angular" | "vertical" | "hybrid" | "relative" | "circular"
   sensitivity?: number
+  /**
+   * Formats the value for the on-canvas label. When provided, it is also used
+   * for `aria-valuetext`.
+   */
   formatValue?: (value: number) => string
+  /** Accessible name for the knob. */
+  "aria-label"?: string
+  /** Id of the element that labels the knob. */
+  "aria-labelledby"?: string
 }
 
 export function SkiaKnob({
@@ -69,12 +85,21 @@ export function SkiaKnob({
   indicatorColor,
   interactionMode = "angular",
   sensitivity = 1,
-  formatValue = (v) => v.toFixed(0)
+  formatValue,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy
 }: SkiaKnobProps) {
   const [isDragging, setIsDragging] = useState(false)
   const dragStartRef = useRef<{ y: number; angle: number; value: number }>({ y: 0, angle: 0, value })
   const lastValueRef = useRef(value)
-  const centerRef = useRef({ x: size / 2, y: size / 2 })
+  const { focused, onFocus, onBlur } = useFocusVisible()
+  const format = formatValue ?? formatInteger
+  // The canvas is size x size, so its center always follows the current size.
+  const center = size / 2
+
+  useEffect(() => {
+    if (!isDragging) lastValueRef.current = value
+  }, [value, isDragging])
 
   // Animate value changes
   const [animatedValue] = useAnimation(value, {
@@ -85,7 +110,7 @@ export function SkiaKnob({
   // Calculate angle from value
   const getAngleFromValue = useCallback(
     (val: number) => {
-      const percent = (val - min) / (max - min)
+      const percent = valueToRatio(val, min, max)
       return startAngle + percent * (endAngle - startAngle)
     },
     [min, max, startAngle, endAngle]
@@ -94,48 +119,30 @@ export function SkiaKnob({
   // Calculate value from angle
   const getValueFromAngle = useCallback(
     (angle: number) => {
-      // Normalize angle to be within the valid range
       const totalAngle = endAngle - startAngle
-      const clampedAngle = clamp(angle, startAngle, endAngle)
-      const percent = (clampedAngle - startAngle) / totalAngle
+      const percent = totalAngle === 0 ? 0 : clamp((angle - startAngle) / totalAngle, 0, 1)
       const newValue = min + percent * (max - min)
-      return roundToStep(clamp(newValue, min, max), step)
+      return snapToStep(newValue, step, min, max)
     },
     [min, max, step, startAngle, endAngle]
   )
 
-  // Get angle from pointer position relative to knob center
+  // Knob angle (Skia degrees, within the sweep) the pointer points at, so that
+  // clicking where the indicator would point yields that value.
   const getAngleFromPointer = useCallback(
-    (x: number, y: number) => {
-      const cx = centerRef.current.x
-      const cy = centerRef.current.y
-      // Calculate angle in degrees (0 = right, 90 = down, etc.)
-      const dx = x - cx
-      const dy = y - cy
-      // atan2 returns radians, convert to degrees
-      // Adjust so 0 degrees is at top and increases clockwise
-      let angle = radiansToDegrees(Math.atan2(dy, dx)) + 90
-      // Normalize to 0-360
-      if (angle < 0) angle += 360
-      // Map to our startAngle..endAngle range
-      // Our knob typically goes from 135 to 405 (270 degree sweep)
-      // We need to handle the wrap-around
-      if (angle < startAngle - 45) {
-        angle += 360
-      }
-      return angle
-    },
-    [startAngle]
+    (x: number, y: number) => pointerToKnobAngle(x - center, y - center, startAngle, endAngle),
+    [center, startAngle, endAngle]
   )
 
   // Calculate value from vertical drag delta
   const getValueFromVerticalDrag = useCallback(
     (startValue: number, deltaY: number) => {
       const range = max - min
+      if (range === 0) return min
       const pixelsPerUnit = (size * 2) / range
       const delta = (-deltaY / pixelsPerUnit) * sensitivity
       const newValue = startValue + delta
-      return roundToStep(clamp(newValue, min, max), step)
+      return snapToStep(newValue, step, min, max)
     },
     [min, max, step, size, sensitivity]
   )
@@ -144,11 +151,11 @@ export function SkiaKnob({
     (e: PointerEventData) => {
       if (disabled) return
       setIsDragging(true)
-      const currentAngle = getAngleFromPointer(e.x, e.y)
-      dragStartRef.current = { y: e.y, angle: currentAngle, value: value }
+      // Raw pointer angle: "circular" mode tracks deltas of it
+      dragStartRef.current = { y: e.y, angle: pointerAngle(e.x - center, e.y - center), value: value }
       lastValueRef.current = value
     },
-    [disabled, value, getAngleFromPointer]
+    [disabled, value, center]
   )
 
   const handlePointerMove = useCallback(
@@ -156,10 +163,8 @@ export function SkiaKnob({
       if (disabled || !isDragging) return
 
       let newValue: number
-      const cx = centerRef.current.x
-      const cy = centerRef.current.y
-      const dx = e.x - cx
-      const dy = e.y - cy
+      const dx = e.x - center
+      const dy = e.y - center
       const distance = Math.sqrt(dx * dx + dy * dy)
 
       switch (interactionMode) {
@@ -200,17 +205,16 @@ export function SkiaKnob({
           // At center: 1x sensitivity, at maxDistance: 0.1x sensitivity
           const distanceFactor = Math.max(0.1, 1 - (distance / maxDistance) * 0.9)
           const range = max - min
-          const pixelsPerUnit = (size * 2) / range
-          const delta = (-deltaY / pixelsPerUnit) * sensitivity * distanceFactor
+          const delta = range === 0 ? 0 : (-deltaY / ((size * 2) / range)) * sensitivity * distanceFactor
           const rawValue = dragStartRef.current.value + delta
-          newValue = roundToStep(clamp(rawValue, min, max), step)
+          newValue = snapToStep(rawValue, step, min, max)
           break
         }
 
         case "circular": {
           // Circular gesture - track angle delta, not absolute (Native Instruments)
           // This allows continuous rotation without snapping to absolute position
-          const currentAngle = getAngleFromPointer(e.x, e.y)
+          const currentAngle = pointerAngle(dx, dy)
           let angleDelta = currentAngle - dragStartRef.current.angle
 
           // Handle wrap-around (e.g., going from 350 to 10 degrees)
@@ -219,9 +223,9 @@ export function SkiaKnob({
 
           // Convert angle delta to value delta
           const totalAngle = endAngle - startAngle
-          const valueDelta = (angleDelta / totalAngle) * (max - min) * sensitivity
+          const valueDelta = totalAngle === 0 ? 0 : (angleDelta / totalAngle) * (max - min) * sensitivity
           const rawValue = dragStartRef.current.value + valueDelta
-          newValue = roundToStep(clamp(rawValue, min, max), step)
+          newValue = snapToStep(rawValue, step, min, max)
 
           // Update the start angle for continuous tracking
           dragStartRef.current.angle = currentAngle
@@ -238,7 +242,7 @@ export function SkiaKnob({
         onChange?.(newValue)
       }
     },
-    [disabled, isDragging, interactionMode, size, min, max, step, startAngle, endAngle, sensitivity, getAngleFromPointer, getValueFromAngle, getValueFromVerticalDrag, onChange]
+    [disabled, isDragging, interactionMode, size, center, min, max, step, startAngle, endAngle, sensitivity, getAngleFromPointer, getValueFromAngle, getValueFromVerticalDrag, onChange]
   )
 
   const handlePointerUp = useCallback(() => {
@@ -252,37 +256,39 @@ export function SkiaKnob({
     (e: React.KeyboardEvent) => {
       if (disabled) return
 
-      let delta = 0
+      const bigStep = Math.max(step, Math.abs(max - min) / 10)
+      let next: number
       switch (e.key) {
         case "ArrowUp":
         case "ArrowRight":
-          delta = step
+          next = value + step
           break
         case "ArrowDown":
         case "ArrowLeft":
-          delta = -step
+          next = value - step
           break
         case "PageUp":
-          delta = step * 10
+          next = value + bigStep
           break
         case "PageDown":
-          delta = -step * 10
+          next = value - bigStep
           break
         case "Home":
-          onChange?.(min)
-          onChangeEnd?.(min)
-          return
+          next = min
+          break
         case "End":
-          onChange?.(max)
-          onChangeEnd?.(max)
-          return
+          next = max
+          break
         default:
           return
       }
 
       e.preventDefault()
-      const newValue = clamp(value + delta, min, max)
+      // Home/End land exactly on the bounds; steps snap to the grid from min
+      const newValue =
+        e.key === "Home" || e.key === "End" ? clamp(next, min, max) : snapToStep(next, step, min, max)
       if (newValue !== value) {
+        lastValueRef.current = newValue
         onChange?.(newValue)
         onChangeEnd?.(newValue)
       }
@@ -307,12 +313,12 @@ export function SkiaKnob({
 
       const cx = w / 2
       const cy = h / 2
-      const outerRadius = Math.min(w, h) / 2 - 4
+      const outerRadius = Math.max(1, Math.min(w, h) / 2 - 4)
       const trackWidth = 6
-      const innerRadius = outerRadius - trackWidth
+      const innerRadius = Math.max(0, outerRadius - trackWidth)
 
       // Colors
-      const activeColor = color || [0.2, 0.6, 1.0, 1.0] as ColorTuple
+      const activeColor: ColorTuple = color || DEFAULT_ACCENT
       const bgColor = trackColor || theme.grid
       const indicatorFillColor = indicatorColor || activeColor
 
@@ -365,7 +371,8 @@ export function SkiaKnob({
         tickPaint.setAntiAlias(true)
 
         for (let i = 0; i < tickCount; i++) {
-          const tickAngle = startAngle + (i / (tickCount - 1)) * (endAngle - startAngle)
+          const t = tickCount > 1 ? i / (tickCount - 1) : 0
+          const tickAngle = startAngle + t * (endAngle - startAngle)
           const tickAngleRad = degreesToRadians(tickAngle)
           const tickInner = polarToCartesian(cx, cy, outerRadius + 4, tickAngleRad)
           const tickOuter = polarToCartesian(cx, cy, outerRadius + 8, tickAngleRad)
@@ -405,7 +412,7 @@ export function SkiaKnob({
         drawText(
           canvas,
           ck,
-          formatValue(animatedValue),
+          format(animatedValue),
           cx,
           cy + innerRadius * 0.4,
           font,
@@ -428,6 +435,11 @@ export function SkiaKnob({
         focusPaint.delete()
       }
 
+      // Keyboard focus ring
+      if (focused && !disabled) {
+        drawFocusRingCircle(canvas, ck, cx, cy, outerRadius + 2, activeColor)
+      }
+
       // Cleanup
       trackPaint.delete()
       fillPaint.delete()
@@ -447,23 +459,31 @@ export function SkiaKnob({
       indicatorColor,
       isDragging,
       getAngleFromValue,
-      formatValue
+      format,
+      focused
     ]
   )
 
   return (
     <div
       role="slider"
+      aria-label={widgetLabel(ariaLabel, ariaLabelledBy, "Knob")}
+      aria-labelledby={ariaLabelledBy}
       aria-valuenow={value}
       aria-valuemin={min}
       aria-valuemax={max}
+      aria-valuetext={formatValue ? formatValue(value) : undefined}
       aria-disabled={disabled}
       tabIndex={disabled ? -1 : 0}
       onKeyDown={handleKeyDown}
+      onFocus={onFocus}
+      onBlur={onBlur}
       className={className}
       style={{ outline: "none", display: "inline-block" }}
     >
       <SkiaInteractiveCanvas
+        // Decorative: the accessible element is the overlay / wrapper
+        role="presentation"
         width={size}
         height={size}
         onDraw={draw}

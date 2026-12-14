@@ -3,6 +3,8 @@
 import { useCallback, useMemo } from "react"
 import type { CanvasKit, Canvas, Typeface } from "canvaskit-wasm"
 import { SkiaCanvas } from "../skia-canvas"
+import { textWidth } from "../internal/text-width"
+import { drawText, drawRotatedText, truncateText } from "../primitives/text"
 import {
   createLinearScale,
   scaleValue,
@@ -18,6 +20,7 @@ import {
   withAlpha,
   type ColorTuple
 } from "../utils/colors"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface ScatterChartDataPoint {
   x: number
@@ -50,9 +53,19 @@ export interface ScatterChartProps {
   maxBubbleSize?: number
   formatXLabel?: (value: number) => string
   formatYLabel?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Scatter chart". */
+  "aria-label"?: string
 }
 
-const PADDING = { top: 20, right: 20, bottom: 45, left: 55 }
+const isFinitePoint = (p: ScatterChartDataPoint) => Number.isFinite(p.x) && Number.isFinite(p.y)
+
+const BASE_PADDING = { top: 20, right: 20, bottom: 26, left: 55 }
+/** Font size of the x / y tick labels. */
+const TICK_FONT_SIZE = 10
+/** Gap between the x axis line and the top of its tick labels. */
+const X_TICK_GAP = 4
+/** Extra room reserved for an axis title (`xAxisLabel` / `yAxisLabel`). */
+const AXIS_TITLE_SPACE = 16
 
 export function ScatterChart({
   series,
@@ -69,7 +82,8 @@ export function ScatterChart({
   minBubbleSize = 4,
   maxBubbleSize = 20,
   formatXLabel = formatAxisValue,
-  formatYLabel = formatAxisValue
+  formatYLabel = formatAxisValue,
+  "aria-label": ariaLabel
 }: ScatterChartProps) {
   // Process series with colors
   const processedSeries = useMemo(() => {
@@ -83,14 +97,17 @@ export function ScatterChart({
   const { xDomain, yDomain, sizeRange } = useMemo(() => {
     const allX: number[] = []
     const allY: number[] = []
-    const allSizes: number[] = []
+    let minSize = Infinity
+    let maxSize = -Infinity
 
     processedSeries.forEach((s) => {
       s.data.forEach((p) => {
+        if (!isFinitePoint(p)) return
         allX.push(p.x)
         allY.push(p.y)
-        if (p.size !== undefined) {
-          allSizes.push(p.size)
+        if (p.size !== undefined && Number.isFinite(p.size)) {
+          if (p.size < minSize) minSize = p.size
+          if (p.size > maxSize) maxSize = p.size
         }
       })
     })
@@ -98,9 +115,7 @@ export function ScatterChart({
     return {
       xDomain: calculateDomain(allX, 0.1) as [number, number],
       yDomain: calculateDomain(allY, 0.1) as [number, number],
-      sizeRange: allSizes.length > 0
-        ? [Math.min(...allSizes), Math.max(...allSizes)]
-        : [1, 1]
+      sizeRange: minSize <= maxSize ? [minSize, maxSize] : [1, 1]
     }
   }, [processedSeries])
 
@@ -109,24 +124,38 @@ export function ScatterChart({
     if (!showTrendLine) return []
 
     return processedSeries.map((s) => {
-      if (s.data.length < 2) return null
+      const points = s.data.filter(isFinitePoint)
+      if (points.length < 2) return null
 
-      // Simple linear regression
-      const n = s.data.length
-      let sumX = 0
-      let sumY = 0
-      let sumXY = 0
-      let sumXX = 0
+      // Simple linear regression (mean-centred for numerical stability)
+      const n = points.length
+      let meanX = 0
+      let meanY = 0
+      let minX = Infinity
+      let maxX = -Infinity
+      for (const p of points) {
+        meanX += p.x
+        meanY += p.y
+        if (p.x < minX) minX = p.x
+        if (p.x > maxX) maxX = p.x
+      }
+      // All x equal → vertical line, slope undefined: skip the trend line
+      if (minX === maxX) return null
+      meanX /= n
+      meanY /= n
 
-      s.data.forEach((p) => {
-        sumX += p.x
-        sumY += p.y
-        sumXY += p.x * p.y
-        sumXX += p.x * p.x
-      })
+      let sxy = 0
+      let sxx = 0
+      for (const p of points) {
+        const dx = p.x - meanX
+        sxy += dx * (p.y - meanY)
+        sxx += dx * dx
+      }
+      if (!(sxx > 0)) return null
 
-      const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX)
-      const intercept = (sumY - slope * sumX) / n
+      const slope = sxy / sxx
+      const intercept = meanY - slope * meanX
+      if (!Number.isFinite(slope) || !Number.isFinite(intercept)) return null
 
       return { slope, intercept, color: s.color }
     })
@@ -141,6 +170,13 @@ export function ScatterChart({
       canvas.clear(createColor(ck, theme.background))
 
       const legendHeight = showLegend ? 25 : 0
+      const hasXTitle = showXAxis && !!xAxisLabel
+      const hasYTitle = showYAxis && !!yAxisLabel
+      const PADDING = {
+        ...BASE_PADDING,
+        bottom: BASE_PADDING.bottom + (hasXTitle ? AXIS_TITLE_SPACE : 0),
+        left: BASE_PADDING.left + (hasYTitle ? AXIS_TITLE_SPACE : 0)
+      }
       const chartWidth = w - PADDING.left - PADDING.right
       const chartHeight = h - PADDING.top - PADDING.bottom - legendHeight
 
@@ -150,7 +186,7 @@ export function ScatterChart({
 
       // Size scale for bubble charts
       const sizeScale = (size: number | undefined) => {
-        if (size === undefined) return minBubbleSize
+        if (size === undefined || !Number.isFinite(size)) return minBubbleSize
         if (sizeRange[0] === sizeRange[1]) return (minBubbleSize + maxBubbleSize) / 2
         const t = (size - sizeRange[0]) / (sizeRange[1] - sizeRange[0])
         return minBubbleSize + t * (maxBubbleSize - minBubbleSize)
@@ -178,9 +214,10 @@ export function ScatterChart({
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
-          const path = new ck.Path()
-          path.moveTo(PADDING.left, y)
-          path.lineTo(PADDING.left + chartWidth, y)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(PADDING.left, y)
+          pathBuilder.lineTo(PADDING.left + chartWidth, y)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
@@ -188,9 +225,10 @@ export function ScatterChart({
         const xTicks = calculateTicks(xDomain[0], xDomain[1], 5)
         xTicks.forEach((tick) => {
           const x = scaleValue(xScale, tick)
-          const path = new ck.Path()
-          path.moveTo(x, PADDING.top)
-          path.lineTo(x, PADDING.top + chartHeight)
+          const pathBuilder = new ck.PathBuilder()
+          pathBuilder.moveTo(x, PADDING.top)
+          pathBuilder.lineTo(x, PADDING.top + chartHeight)
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
@@ -198,71 +236,61 @@ export function ScatterChart({
 
       // Draw axes
       if (showXAxis) {
-        const axisPath = new ck.Path()
-        axisPath.moveTo(PADDING.left, PADDING.top + chartHeight)
-        axisPath.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        const axisPathBuilder = new ck.PathBuilder()
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        const axisPath = axisPathBuilder.detachAndDelete()
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
-        // X-axis labels
-        const font = new ck.Font(typeface, 10)
+        // X-axis labels: centred on their tick, just under the axis
+        const font = new ck.Font(typeface, TICK_FONT_SIZE)
+        const xLabelY = PADDING.top + chartHeight + X_TICK_GAP + TICK_FONT_SIZE
         const xTicks = calculateTicks(xDomain[0], xDomain[1], 5)
         xTicks.forEach((tick) => {
           const x = scaleValue(xScale, tick)
-          const label = formatXLabel(tick)
-          const blob = ck.TextBlob.MakeFromText(label, font)
-          if (blob) {
-            canvas.drawTextBlob(blob, x - 10, h - legendHeight - 8, textPaint)
-            blob.delete()
-          }
+          drawText(canvas, ck, formatXLabel(tick), x, xLabelY, font, textPaint, "center")
         })
 
-        // X-axis label
-        if (xAxisLabel) {
-          const labelFont = new ck.Font(typeface, 11)
-          const blob = ck.TextBlob.MakeFromText(xAxisLabel, labelFont)
-          if (blob) {
-            canvas.drawTextBlob(blob, PADDING.left + chartWidth / 2 - 20, h - legendHeight - 2, textPaint)
-            blob.delete()
-          }
-          labelFont.delete()
+        // X-axis title, below the tick labels
+        if (hasXTitle) {
+          const titleFont = new ck.Font(typeface, 11)
+          const title = truncateText(ck, xAxisLabel, titleFont, Math.max(0, chartWidth))
+          drawText(canvas, ck, title, PADDING.left + chartWidth / 2, h - legendHeight - 6, titleFont, textPaint, "center")
+          titleFont.delete()
         }
 
         font.delete()
       }
 
       if (showYAxis) {
-        const axisPath = new ck.Path()
-        axisPath.moveTo(PADDING.left, PADDING.top)
-        axisPath.lineTo(PADDING.left, PADDING.top + chartHeight)
+        const axisPathBuilder = new ck.PathBuilder()
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top)
+        axisPathBuilder.lineTo(PADDING.left, PADDING.top + chartHeight)
+        const axisPath = axisPathBuilder.detachAndDelete()
         canvas.drawPath(axisPath, axisPaint)
         axisPath.delete()
 
         // Y-axis labels
-        const font = new ck.Font(typeface, 10)
+        const font = new ck.Font(typeface, TICK_FONT_SIZE)
+        const yLabelX = 5 + (hasYTitle ? AXIS_TITLE_SPACE : 0)
         const yTicks = calculateTicks(yDomain[0], yDomain[1], 5)
         yTicks.forEach((tick) => {
           const y = scaleValue(yScale, tick)
           const label = formatYLabel(tick)
-          const blob = ck.TextBlob.MakeFromText(label, font)
+          const blob = makeTextBlob(ck, label, font)
           if (blob) {
-            canvas.drawTextBlob(blob, 5, y + 3, textPaint)
+            canvas.drawTextBlob(blob, yLabelX, y + 3, textPaint)
             blob.delete()
           }
         })
 
-        // Y-axis label (rotated)
-        if (yAxisLabel) {
-          canvas.save()
-          const labelFont = new ck.Font(typeface, 11)
-          canvas.rotate(-90, 12, PADDING.top + chartHeight / 2)
-          const blob = ck.TextBlob.MakeFromText(yAxisLabel, labelFont)
-          if (blob) {
-            canvas.drawTextBlob(blob, 12 - 20, PADDING.top + chartHeight / 2, textPaint)
-            blob.delete()
-          }
-          labelFont.delete()
-          canvas.restore()
+        // Y-axis title, rotated to read bottom-to-top, centred on the plot area
+        if (hasYTitle) {
+          const titleFont = new ck.Font(typeface, 11)
+          const title = truncateText(ck, yAxisLabel, titleFont, Math.max(0, chartHeight))
+          drawRotatedText(canvas, ck, title, 12, PADDING.top + chartHeight / 2, -90, titleFont, textPaint, "center")
+          titleFont.delete()
         }
 
         font.delete()
@@ -283,9 +311,10 @@ export function ScatterChart({
         const y1 = trend.slope * x1 + trend.intercept
         const y2 = trend.slope * x2 + trend.intercept
 
-        const path = new ck.Path()
-        path.moveTo(scaleValue(xScale, x1), scaleValue(yScale, y1))
-        path.lineTo(scaleValue(xScale, x2), scaleValue(yScale, y2))
+        const pathBuilder = new ck.PathBuilder()
+        pathBuilder.moveTo(scaleValue(xScale, x1), scaleValue(yScale, y1))
+        pathBuilder.lineTo(scaleValue(xScale, x2), scaleValue(yScale, y2))
+        const path = pathBuilder.detachAndDelete()
         canvas.drawPath(path, trendPaint)
         path.delete()
         trendPaint.delete()
@@ -297,6 +326,7 @@ export function ScatterChart({
         pointPaint.setAntiAlias(true)
 
         s.data.forEach((point) => {
+          if (!isFinitePoint(point)) return
           const x = scaleValue(xScale, point.x)
           const y = scaleValue(yScale, point.y)
           const size = sizeScale(point.size)
@@ -312,22 +342,24 @@ export function ScatterChart({
               )
               break
             case "triangle": {
-              const path = new ck.Path()
-              path.moveTo(x, y - size)
-              path.lineTo(x + size * 0.866, y + size / 2)
-              path.lineTo(x - size * 0.866, y + size / 2)
-              path.close()
+              const pathBuilder = new ck.PathBuilder()
+              pathBuilder.moveTo(x, y - size)
+              pathBuilder.lineTo(x + size * 0.866, y + size / 2)
+              pathBuilder.lineTo(x - size * 0.866, y + size / 2)
+              pathBuilder.close()
+              const path = pathBuilder.detachAndDelete()
               canvas.drawPath(path, pointPaint)
               path.delete()
               break
             }
             case "diamond": {
-              const path = new ck.Path()
-              path.moveTo(x, y - size)
-              path.lineTo(x + size, y)
-              path.lineTo(x, y + size)
-              path.lineTo(x - size, y)
-              path.close()
+              const pathBuilder = new ck.PathBuilder()
+              pathBuilder.moveTo(x, y - size)
+              pathBuilder.lineTo(x + size, y)
+              pathBuilder.lineTo(x, y + size)
+              pathBuilder.lineTo(x - size, y)
+              pathBuilder.close()
+              const path = pathBuilder.detachAndDelete()
               canvas.drawPath(path, pointPaint)
               path.delete()
               break
@@ -354,12 +386,12 @@ export function ScatterChart({
 
           canvas.drawCircle(legendX + 5, legendY, 4, dotPaint)
 
-          const blob = ck.TextBlob.MakeFromText(s.name, font)
+          const blob = makeTextBlob(ck, s.name, font)
           if (blob) {
             canvas.drawTextBlob(blob, legendX + 12, legendY + 4, textPaint)
-            legendX += 20 + s.name.length * 6
             blob.delete()
           }
+          legendX += 20 + textWidth(ck, s.name, font, 6)
 
           dotPaint.delete()
         })
@@ -397,6 +429,7 @@ export function ScatterChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Scatter chart"}
     />
   )
 }

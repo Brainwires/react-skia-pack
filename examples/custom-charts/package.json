@@ -6,10 +6,10 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "postinstall": "cp -r node_modules/@brainwires/react-skia-pack/public/canvaskit public/ || true"
+    "postinstall": "react-skia-pack copy-wasm"
   },
   "dependencies": {
-    "@brainwires/react-skia-pack": "^1.0.5",
+    "@brainwires/react-skia-pack": "^2.0.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3"
   },
@@ -17,6 +17,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.2",
+    "canvaskit-wasm": "^0.42.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.1"
   }

@@ -7,7 +7,6 @@ import {
   createLinearScale,
   scaleValue,
   calculateTicks,
-  calculateDomain,
   formatAxisValue
 } from "../utils/scales"
 import {
@@ -17,6 +16,8 @@ import {
   detectDarkMode,
   type ColorTuple
 } from "../utils/colors"
+import { textWidth } from "../internal/text-width"
+import { makeTextBlob } from "../internal/shaping"
 
 export interface BarChartDataItem {
   label: string
@@ -34,10 +35,18 @@ export interface BarChartProps {
   showValues?: boolean
   barPadding?: number
   formatValue?: (value: number) => string
+  /** Accessible label for the canvas. Defaults to "Bar chart". */
+  "aria-label"?: string
 }
 
 const DEFAULT_PADDING = { top: 20, right: 50, bottom: 70, left: 60 }
 const HORIZONTAL_PADDING = { top: 20, right: 70, bottom: 40, left: 180 }
+/** Font size of axis, category and value labels. */
+const LABEL_FONT_SIZE = 12
+/** Per-character width estimate used when text cannot be measured. */
+const FALLBACK_CHAR_WIDTH = 7
+/** Gap between the axis line and the labels drawn next to it. */
+const AXIS_LABEL_GAP = 6
 
 export function BarChart({
   data,
@@ -48,7 +57,8 @@ export function BarChart({
   showGrid = true,
   showValues = true,
   barPadding = 0.2,
-  formatValue = formatAxisValue
+  formatValue = formatAxisValue,
+  "aria-label": ariaLabel
 }: BarChartProps) {
   // Add colors to data
   const processedData = useMemo(() => {
@@ -60,10 +70,20 @@ export function BarChart({
 
   // Calculate value domain
   const valueDomain = useMemo(() => {
-    const values = processedData.map((d) => d.value)
-    const [min, max] = calculateDomain(values, 0.1)
-    // Always start from 0 for bar charts
-    return [Math.min(0, min), max] as [number, number]
+    // Bars grow from zero, so the domain always contains 0 on both sides:
+    // [min(0, dataMin), max(0, dataMax)], padded 10% on the non-zero side(s).
+    let lo = 0
+    let hi = 0
+    for (const d of processedData) {
+      if (!Number.isFinite(d.value)) continue
+      if (d.value < lo) lo = d.value
+      if (d.value > hi) hi = d.value
+    }
+    if (lo === hi) return [0, 1] as [number, number] // no data, or all zeros
+    const pad = (hi - lo) * 0.1
+    if (hi > 0) hi += pad
+    if (lo < 0) lo -= pad
+    return [lo, hi] as [number, number]
   }, [processedData])
 
   const draw = useCallback(
@@ -74,7 +94,39 @@ export function BarChart({
       // Clear background
       canvas.clear(createColor(ck, theme.background))
 
-      const PADDING = horizontal ? HORIZONTAL_PADDING : DEFAULT_PADDING
+      const font = new ck.Font(typeface, LABEL_FONT_SIZE)
+      const measure = (text: string) => textWidth(ck, text, font, FALLBACK_CHAR_WIDTH)
+      const valueTicks = calculateTicks(valueDomain[0], valueDomain[1], 5)
+      const tickLabels = valueTicks.map((tick) => formatValue(tick))
+      const maxTickLabelWidth = Math.max(0, ...tickLabels.map(measure))
+      const maxCategoryWidth = Math.max(0, ...processedData.map((d) => measure(d.label)))
+
+      // Padding is sized from the measured labels, capped by the defaults so
+      // large canvases keep their previous layout.
+      const PADDING = { ...(horizontal ? HORIZONTAL_PADDING : DEFAULT_PADDING) }
+      // Category labels are drawn rotated -45deg only when they do not fit
+      // their slot horizontally (vertical mode).
+      let rotateLabels = false
+      if (horizontal) {
+        PADDING.left = Math.min(HORIZONTAL_PADDING.left, Math.ceil(maxCategoryWidth) + 15, w * 0.4)
+        const maxValueWidth = showValues
+          ? Math.max(0, ...processedData.filter((d) => Number.isFinite(d.value)).map((d) => measure(formatValue(d.value))))
+          : 0
+        // Room for a value drawn past the bar end, and for half of the last tick label
+        PADDING.right = Math.min(
+          HORIZONTAL_PADDING.right,
+          Math.max(maxTickLabelWidth / 2 + 4, showValues ? maxValueWidth + 14 : 0, 12)
+        )
+        PADDING.bottom = Math.min(HORIZONTAL_PADDING.bottom, LABEL_FONT_SIZE + AXIS_LABEL_GAP + 8)
+      } else {
+        const slot = (w - PADDING.left - PADDING.right) / Math.max(1, processedData.length)
+        rotateLabels = maxCategoryWidth > slot - 4
+        // Rotated labels need width*sin(45deg) of vertical room
+        const labelHeight = rotateLabels
+          ? maxCategoryWidth * Math.SQRT1_2 + LABEL_FONT_SIZE * Math.SQRT1_2 + AXIS_LABEL_GAP
+          : LABEL_FONT_SIZE + AXIS_LABEL_GAP
+        PADDING.bottom = Math.min(DEFAULT_PADDING.bottom, Math.ceil(labelHeight) + 6)
+      }
       const chartWidth = w - PADDING.left - PADDING.right
       const chartHeight = h - PADDING.top - PADDING.bottom
 
@@ -84,9 +136,9 @@ export function BarChart({
         textPaint.setColor(createColor(ck, theme.textMuted))
         textPaint.setAntiAlias(true)
 
-        const font = new ck.Font(typeface, 14)
+        const emptyFont = new ck.Font(typeface, 14)
         const message = "No data available"
-        const blob = ck.TextBlob.MakeFromText(message, font)
+        const blob = makeTextBlob(ck, message, emptyFont)
         if (blob) {
           // Center the text
           canvas.drawTextBlob(blob, w / 2 - 45, h / 2, textPaint)
@@ -94,6 +146,7 @@ export function BarChart({
         }
 
         textPaint.delete()
+        emptyFont.delete()
         font.delete()
         return
       }
@@ -135,44 +188,56 @@ export function BarChart({
         const ticks = calculateTicks(valueDomain[0], valueDomain[1], 5)
         ticks.forEach((tick) => {
           const pos = scaleValue(valueScale, tick)
-          const path = new ck.Path()
+          const pathBuilder = new ck.PathBuilder()
           if (horizontal) {
-            path.moveTo(pos, PADDING.top)
-            path.lineTo(pos, PADDING.top + chartHeight)
+            pathBuilder.moveTo(pos, PADDING.top)
+            pathBuilder.lineTo(pos, PADDING.top + chartHeight)
           } else {
-            path.moveTo(PADDING.left, pos)
-            path.lineTo(PADDING.left + chartWidth, pos)
+            pathBuilder.moveTo(PADDING.left, pos)
+            pathBuilder.lineTo(PADDING.left + chartWidth, pos)
           }
+          const path = pathBuilder.detachAndDelete()
           canvas.drawPath(path, gridPaint)
           path.delete()
         })
       }
 
       // Draw axis
-      const axisPath = new ck.Path()
+      const axisPathBuilder = new ck.PathBuilder()
       if (horizontal) {
-        axisPath.moveTo(PADDING.left, PADDING.top + chartHeight)
-        axisPath.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.lineTo(PADDING.left + chartWidth, PADDING.top + chartHeight)
       } else {
-        axisPath.moveTo(PADDING.left, PADDING.top)
-        axisPath.lineTo(PADDING.left, PADDING.top + chartHeight)
+        axisPathBuilder.moveTo(PADDING.left, PADDING.top)
+        axisPathBuilder.lineTo(PADDING.left, PADDING.top + chartHeight)
       }
+      const axisPath = axisPathBuilder.detachAndDelete()
       canvas.drawPath(axisPath, axisPaint)
       axisPath.delete()
 
       // Draw value axis labels
-      const valueTicks = calculateTicks(valueDomain[0], valueDomain[1], 5)
-      const font = new ck.Font(typeface, 12)
-      valueTicks.forEach((tick) => {
+      const axisBottom = PADDING.top + chartHeight
+      // Horizontal mode: labels are centred under their tick; one that would
+      // overlap the previously drawn label (or leave the canvas) is skipped.
+      let lastLabelRight = -Infinity
+      valueTicks.forEach((tick, i) => {
         const pos = scaleValue(valueScale, tick)
-        const label = formatValue(tick)
-        const blob = ck.TextBlob.MakeFromText(label, font)
+        const label = tickLabels[i]
+        const labelWidth = measure(label)
+        let x: number
+        let y: number
+        if (horizontal) {
+          x = Math.max(0, Math.min(w - labelWidth, pos - labelWidth / 2))
+          if (x < lastLabelRight + 6) return
+          lastLabelRight = x + labelWidth
+          y = axisBottom + AXIS_LABEL_GAP + LABEL_FONT_SIZE - 2
+        } else {
+          x = 5
+          y = pos + 3
+        }
+        const blob = makeTextBlob(ck, label, font)
         if (blob) {
-          if (horizontal) {
-            canvas.drawTextBlob(blob, pos - 10, h - 10, textPaint)
-          } else {
-            canvas.drawTextBlob(blob, 5, pos + 3, textPaint)
-          }
+          canvas.drawTextBlob(blob, x, y, textPaint)
           blob.delete()
         }
       })
@@ -180,32 +245,51 @@ export function BarChart({
       // Draw bars and category labels
       const zeroPos = scaleValue(valueScale, 0)
 
+      // Zero baseline when the domain extends below zero (the axis already marks it otherwise)
+      if (valueDomain[0] < 0) {
+        const baselineBuilder = new ck.PathBuilder()
+        if (horizontal) {
+          baselineBuilder.moveTo(zeroPos, PADDING.top)
+          baselineBuilder.lineTo(zeroPos, PADDING.top + chartHeight)
+        } else {
+          baselineBuilder.moveTo(PADDING.left, zeroPos)
+          baselineBuilder.lineTo(PADDING.left + chartWidth, zeroPos)
+        }
+        const baselinePath = baselineBuilder.detachAndDelete()
+        canvas.drawPath(baselinePath, axisPaint)
+        baselinePath.delete()
+      }
+
       processedData.forEach((item, i) => {
         const barPaint = new ck.Paint()
         barPaint.setColor(createColor(ck, item.color))
         barPaint.setStyle(ck.PaintStyle.Fill)
         barPaint.setAntiAlias(true)
 
-        const valuePos = scaleValue(valueScale, item.value)
+        // Non-finite values get no bar and no value label (category label still shown)
+        const hasValue = Number.isFinite(item.value)
+        const valuePos = hasValue ? scaleValue(valueScale, item.value) : zeroPos
         const barStart = (barGap / 2) + i * (barThickness + barGap)
 
-        let rect: Float32Array
-        if (horizontal) {
-          const y = PADDING.top + barStart
-          const left = Math.min(zeroPos, valuePos)
-          const right = Math.max(zeroPos, valuePos)
-          rect = ck.LTRBRect(left, y, right, y + barThickness)
-        } else {
-          const x = PADDING.left + barStart
-          const top = Math.min(zeroPos, valuePos)
-          const bottom = Math.max(zeroPos, valuePos)
-          rect = ck.LTRBRect(x, top, x + barThickness, bottom)
+        if (hasValue) {
+          let rect: Float32Array
+          if (horizontal) {
+            const y = PADDING.top + barStart
+            const left = Math.min(zeroPos, valuePos)
+            const right = Math.max(zeroPos, valuePos)
+            rect = ck.LTRBRect(left, y, right, y + barThickness)
+          } else {
+            const x = PADDING.left + barStart
+            const top = Math.min(zeroPos, valuePos)
+            const bottom = Math.max(zeroPos, valuePos)
+            rect = ck.LTRBRect(x, top, x + barThickness, bottom)
+          }
+
+          canvas.drawRect(rect, barPaint)
         }
 
-        canvas.drawRect(rect, barPaint)
-
         // Draw category label
-        const labelBlob = ck.TextBlob.MakeFromText(item.label, font)
+        const labelBlob = makeTextBlob(ck, item.label, font)
         if (labelBlob) {
           if (horizontal) {
             // Draw label to the left of the bar, with padding for readability
@@ -216,21 +300,32 @@ export function BarChart({
               textPaint
             )
           } else {
-            // Rotate label for vertical bars
-            canvas.save()
             const labelX = PADDING.left + barStart + barThickness / 2
-            const labelY = h - 8
-            canvas.rotate(-45, labelX, labelY)
-            canvas.drawTextBlob(labelBlob, labelX, labelY, textPaint)
-            canvas.restore()
+            const labelWidth = measure(item.label)
+            if (rotateLabels) {
+              // Rotated -45deg so the label ends just under the axis at the bar centre
+              const anchorY = axisBottom + AXIS_LABEL_GAP
+              canvas.save()
+              canvas.rotate(-45, labelX, anchorY)
+              canvas.drawTextBlob(labelBlob, labelX - labelWidth, anchorY + LABEL_FONT_SIZE / 2, textPaint)
+              canvas.restore()
+            } else {
+              // Centred under the bar, just below the axis
+              canvas.drawTextBlob(
+                labelBlob,
+                labelX - labelWidth / 2,
+                axisBottom + AXIS_LABEL_GAP + LABEL_FONT_SIZE - 2,
+                textPaint
+              )
+            }
           }
           labelBlob.delete()
         }
 
         // Draw value on bar
-        if (showValues) {
+        if (showValues && hasValue) {
           const valueLabel = formatValue(item.value)
-          const valueBlob = ck.TextBlob.MakeFromText(valueLabel, font)
+          const valueBlob = makeTextBlob(ck, valueLabel, font)
           if (valueBlob) {
             const valuePaint = new ck.Paint()
             valuePaint.setColor(createColor(ck, theme.text))
@@ -239,11 +334,12 @@ export function BarChart({
             if (horizontal) {
               // Draw value at end of bar or inside if bar is long enough
               const barWidth = Math.abs(valuePos - zeroPos)
-              if (barWidth > 50) {
+              const valueWidth = measure(valueLabel)
+              if (barWidth > valueWidth + 16) {
                 // Draw inside bar at the end
                 canvas.drawTextBlob(
                   valueBlob,
-                  valuePos - 40,
+                  valuePos - valueWidth - 6,
                   PADDING.top + barStart + barThickness / 2 + 5,
                   valuePaint
                 )
@@ -287,6 +383,7 @@ export function BarChart({
       height={height}
       className={className}
       onDraw={draw}
+      aria-label={ariaLabel ?? "Bar chart"}
     />
   )
 }
